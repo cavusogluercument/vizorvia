@@ -25,24 +25,33 @@ export function createServer({databasePath=process.env.VIZORVIA_DB||resolve('dat
   try{
    const u=new URL(req.url,'http://localhost');
    if(u.pathname.startsWith('/api/')){
-    if(u.pathname==='/api/health'&&req.method==='GET')return respond(res,200,{ok:true,version:'0.2.0',database:'sqlite'});
+    if(u.pathname==='/api/health'&&req.method==='GET')return respond(res,200,{ok:true,version:'0.3.0',database:'sqlite'});
     const token=cookie(req),viewer=store.authenticate(token);
     if(req.method==='POST'){
      const origin=publicOrigin||('http://'+req.headers.host);
      if(req.headers.origin!==origin||req.headers['sec-fetch-site']==='cross-site')throw new ApiError(403,'İstek kaynak doğrulaması başarısız.');
      const data=await jsonBody(req);
-     if(u.pathname==='/api/register'||u.pathname==='/api/login'){
-      limit(req);const user=u.pathname.endsWith('register')?store.register(data):store.login(data);
+     if(['/api/register','/api/login','/api/recover'].includes(u.pathname)){
+      limit(req);const user=u.pathname.endsWith('register')?store.register(data):u.pathname.endsWith('recover')?store.recover(data):store.login(data);
       if(token)store.logout(token);
       const next=store.createSession(user.id);
       return respond(res,u.pathname.endsWith('register')?201:200,{state:store.state(user.id)},{'Set-Cookie':sessionCookie(next,secureCookie)});
      }
      if(u.pathname==='/api/logout'){store.logout(token);return respond(res,200,{ok:true},{'Set-Cookie':sessionCookie('',secureCookie,0)})}
+     if(u.pathname==='/api/recovery-codes'||u.pathname==='/api/change-password'){
+      if(!viewer)throw new ApiError(401,'Oturum açmalısın.');limit(req);
+      if(u.pathname.endsWith('recovery-codes'))return respond(res,200,{codes:store.generateRecovery(viewer.id,data.password),state:store.state(viewer.id)});
+      const user=store.changePassword(viewer.id,data);const next=store.createSession(user.id);
+      return respond(res,200,{state:store.state(user.id)},{'Set-Cookie':sessionCookie(next,secureCookie)});
+     }
      if(u.pathname==='/api/action'){
       if(!viewer)throw new ApiError(401,'Oturum açmalısın.');
       return respond(res,200,{state:store.action(viewer.id,data)});
      }
      throw new ApiError(404,'API bulunamadı.');
+    }
+    if(req.method==='GET'&&u.pathname==='/api/inbox'){
+     if(!viewer)throw new ApiError(401,'Oturum açmalısın.');return respond(res,200,{inbox:store.inbox(viewer.id)});
     }
     if(req.method==='GET'&&u.pathname==='/api/state'){
      if(!viewer)throw new ApiError(401,'Oturum açmalısın.');
@@ -70,5 +79,5 @@ export function createServer({databasePath=process.env.VIZORVIA_DB||resolve('dat
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
  const arg=name=>{const i=process.argv.indexOf(name);return i>=0?process.argv[i+1]:undefined};
  const port=Number(arg('--port')||process.env.PORT||4173),host=arg('--host')||process.env.HOST||'127.0.0.1';
- const server=createServer();server.listen(port,host,()=>console.log('VIZORVIA v0.2.0 ready: http://'+host+':'+port));
+ const server=createServer();server.listen(port,host,()=>console.log('VIZORVIA v0.3.0 ready: http://'+host+':'+port));
 }

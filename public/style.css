@@ -22,3 +22,15 @@
 .auth-panel{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:32px;padding:32px}.auth-card{width:min(100%,420px)}.auth-card h2{font-size:2.4rem;line-height:1.12;letter-spacing:-.05em;margin:12px 0}.auth-card>p{color:var(--muted,#636e66);margin-bottom:28px}.auth-kicker{font-size:.77rem;letter-spacing:.19em;color:#537844;font-weight:800}.auth-card .create-form{gap:16px}.auth-links{display:grid;gap:16px;margin-top:22px;text-align:center}.auth-error{color:#b33535;background:#fff2ef;padding:10px 12px;border-radius:8px;font-size:.88rem}.auth-panel>small{color:var(--muted,#616b65)}
 button:disabled{opacity:.65;cursor:wait}
 @media(max-width:800px){.auth-shell{grid-template-columns:1fr;padding:12px;gap:8px}.auth-art{min-height:260px;padding:24px;border-radius:18px}.auth-art-copy h1{font-size:2.65rem;margin:20px 0 12px}.auth-art-copy p{font-size:.92rem}.auth-panel{padding:24px 12px}.auth-card h2{font-size:2rem}}
+
+/* v0.3 — connection management and account security */
+.connections-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
+.connections-card{margin:0;padding:24px;min-height:150px}.connections-card h3{margin:0 0 18px}
+.connection-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 0;border-top:1px solid var(--border,#e4e7e0)}
+.connection-row .person-link{min-width:0;text-align:left}.connection-row .person-link span{min-width:0;overflow-wrap:anywhere}
+.connection-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.connection-actions .btn{font-size:.82rem;padding:8px 12px}
+.connection-empty{color:var(--muted,#626d66);font-size:.92rem;line-height:1.6}
+.recovery-grid{display:grid;grid-template-columns:1fr;gap:8px;margin:20px 0}.recovery-grid code{font-family:monospace;font-size:.94rem;background:var(--surface,#ecf1e8);padding:13px;border-radius:8px;overflow-wrap:anywhere;user-select:all}
+@media(max-width:1050px){.connections-grid{grid-template-columns:1fr}}@media(max-width:600px){.connection-row{align-items:flex-start;flex-direction:column}.connection-actions{justify-content:flex-start}}
+
+.mobile-settings{display:none}@media(max-width:520px){.mobile-settings{display:inline-flex}}

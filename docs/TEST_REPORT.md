@@ -23,3 +23,10 @@ Standalone Playwright suite is provided for reproduction but did not complete in
 - `npm run build`: successful static demo export.
 - Managed browser: actual registration, authenticated feed, post creation, profile gallery, page reload persistence, messages and settings rendering, logout/login and notification screen checked. Eight additional actual screenshots (16–23).
 - API integration tests verify cross-account interaction; live browser messaging and notification delivery between two accounts were not separately tested. No full mobile/cross-browser, production load or external security validation.
+
+## v0.3.0 — 20 December 2026
+
+- `npm test`: **13 passed, 0 failed**. Three additional test cases cover private follow-request cancellation/decline/approval, owner-only approval, visibility before/after approval and follower removal; password change, code generation/hash-only storage, reset and session revocation; lightweight inbox and session expiry.
+- `npm run build`: successful static demo build.
+- Browser validation: settings, password-change and recovery-code-generation dialogs, recovery form, two fictional accounts, private gallery locked before approval, outgoing request, owner's incoming approval, follower list, approval notification and gallery visible to approved account. Ten new actual JPEGs, totaling 33. No credentials or recovery codes are in the screenshots.
+- Password change/recovery end-to-end behavior verified by API integration, not submitted in browser. Browser timer-based arrival was not independently tested with simultaneously active sessions; inbox API delivery is tested. Mobile/cross-browser and production security/load validation remains pending.

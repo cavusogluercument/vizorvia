@@ -1,6 +1,6 @@
 # VIZORVIA
 
-**Dünyayı kendi kadrajından gör.** — v0.2.0
+**Dünyayı kendi kadrajından gör.** — v0.3.0
 
 Fotoğraf ve an paylaşımına odaklanan özgün Türkçe sosyal ağ prototipi. Bağımsız marka kimliği ve responsive arayüz.
 
@@ -16,8 +16,9 @@ Fotoğraf ve an paylaşımına odaklanan özgün Türkçe sosyal ağ prototipi. 
 - Keşfet ve arama
 - Fotoğraf paylaşımı, konum ve kategori
 - Beğeniler, yorumlar, koleksiyon
-- Profil düzenleme, üretici profili, takip etme/bırakma
-- Hesaplar arası kalıcı mesajlaşma ve etkileşim bildirimleri
+- Profil düzenleme, gizli profil, takip isteği gönderme/onaylama/reddetme/iptal ve takipçi çıkarma
+- Parola değiştirme ve önceden oluşturulan kurtarma kodlarıyla parola sıfırlama
+- Hesaplar arası kalıcı mesajlaşma ve etkileşim bildirimleri; açık mesaj, bildirim ve bağlantı ekranlarında 8 saniyelik otomatik yenileme
 - Açık/koyu tema, takipçi görünürlüğü, ayrı çevrimdışı demo modu
 
 ## Çalıştırma
@@ -32,7 +33,29 @@ npm run build
 
 Tarayıcıda http://127.0.0.1:4173 adresini aç.
 
+## Hesap güvenliği
+
+Ayarlar bölümünden mevcut parolayı girerek altı kurtarma kodu oluştur. Kodlar yalnızca oluşturulduğu sırada görüntülenir; güvenli yerde sakla. Yeni kod üretildiğinde veya parola değiştirildiğinde eski kodlar geçersiz olur. Kurtarma kodlarından biriyle parola sıfırlanınca bütün eski kodlar ve oturumlar iptal edilir. E-posta gönderimi/doğrulama hizmeti henüz bağlı değildir.
+
+Gizli profili açınca yeni takipçiler onay bekler; eski takipçiler erişimlerini korur. Bağlantılar ekranından takipçileri çıkarabilirsin. Hesap bilgileri ve doğrudan mesajlaşma, gizli galeri onayına bağlı değildir.
+
 ## Gerçek uygulama ekran görüntüleri
+
+v0.3.0 — iki kurgusal test hesabıyla alınmıştır; giriş bilgileri ve kurtarma kodları yayınlanmamıştır.
+
+| Güvenlik ayarları | Parola değiştirme |
+| --- | --- |
+| ![Güvenlik](docs/screenshots/24-account-security.jpg) | ![Parola](docs/screenshots/25-password-change.jpg) |
+| **Kurtarma kodu oluşturma** | **Hesap kurtarma** |
+| ![Kod](docs/screenshots/26-recovery-setup.jpg) | ![Kurtarma](docs/screenshots/27-account-recovery.jpg) |
+| **Gizli profil** | **Gönderilen istek** |
+| ![Gizli profil](docs/screenshots/28-private-profile.jpg) | ![İstek](docs/screenshots/29-outgoing-request.jpg) |
+| **Gelen istek** | **Onaylanan takipçi** |
+| ![Gelen](docs/screenshots/30-incoming-request.jpg) | ![Takipçi](docs/screenshots/31-approved-follower.jpg) |
+| **Onay bildirimi** | **Onay sonrası galeri** |
+| ![Bildirim](docs/screenshots/32-follow-notification.jpg) | ![Galeri](docs/screenshots/33-approved-private-gallery.jpg) |
+
+v0.2.0 ekranları:
 
 | Giriş | Kayıt |
 | --- | --- |
@@ -66,12 +89,11 @@ Tarayıcıda http://127.0.0.1:4173 adresini aç.
 
 ## Kısıtlar ve yol haritası
 
-v0.2.0 geliştirme aşamasındaki çok hesaplı bir uygulamadır. Sunuculu modda kayıt, giriş ve veri saklama çalışır; `npm run build` yalnızca statik demo üretir. Veritabanı varsayılan olarak `data/vizorvia.sqlite` dosyasındadır ve repoya eklenmez. 10 otomatik test geçti; tarayıcıda kayıt, paylaşım, yenileme, çıkış ve tekrar giriş doğrulandı. HTTPS ve üretim güvenlik denetimi olmadan internet erişimine açılması önerilmez.
+v0.3.0 geliştirme aşamasındaki çok hesaplı bir uygulamadır. Sunuculu modda kayıt, giriş ve veri saklama çalışır; `npm run build` yalnızca statik demo üretir. Veritabanı varsayılan olarak `data/vizorvia.sqlite` dosyasındadır ve repoya eklenmez. 13 otomatik test geçti; tarayıcıda iki hesapla takip isteği, onay bildirimi ve galeri erişimi doğrulandı. HTTPS ve üretim güvenlik denetimi olmadan internet erişimine açılması önerilmez.
 
-Henüz e-posta doğrulama, parola kurtarma, takip isteği onayı, canlı mesajlaşma/push, moderasyon, uçtan uca mesaj şifreleme ve ayrı medya depolama yoktur. Gizli profilde içerik takipçilere sınırlanır; takip onayı henüz bulunmaz. Örnek hesaplar kurgusaldır ve cevap vermez. Mobil ve üretim yük testi tamamlanmadı.
+Henüz e-posta doğrulama ve e-posta ile kurtarma, WebSocket/push, moderasyon, uçtan uca mesaj şifreleme ve ayrı medya depolama yoktur. Otomatik yenileme 8 saniyede bir çalışır; yazı yazılırken veya pencere arka plandaysa duraklar. Kurtarma için kodları önceden saklamak gerekir. Örnek hesaplar kurgusaldır ve cevap vermez. Mobil ve üretim yük testi tamamlanmadı.
 
-- v0.3: takip onayı, hesap kurtarma, medya depolama ve sayfalama
-- v0.4: gerçek zamanlı iletişim ve bildirimler
+- v0.4: medya depolama, sayfalama, WebSocket iletişim ve bildirimler
 - v0.5: moderasyon, mobil kalite ve üretim güvenliği
 
 İsim araştırması: [ön kontrol](docs/NAME_CHECK.md). Kesin marka/alan adı uygunluğu garantisi değildir.

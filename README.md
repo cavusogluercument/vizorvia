@@ -1,6 +1,6 @@
 # VIZORVIA
 
-**A new perspective on photo-sharing.** · v0.2.0
+**A new perspective on photo-sharing.** · v0.3.0
 
 An original, responsive photo-sharing community prototype. VIZORVIA features an independent forest-green identity, curated photography, and a Turkish-language interface.
 
@@ -18,10 +18,11 @@ An original, responsive photo-sharing community prototype. VIZORVIA features an 
 | Publishing | Original demo images or local image upload (2 MB), captions, locations, categories, delete own post |
 | Post details | Like/unlike, comment, save, authenticated deep-link sharing |
 | Collection | Saved posts |
-| Profiles | View/edit profile, view creators, follow/unfollow |
-| Messaging | Persistent account-to-account inbox and message composer |
-| Notifications | Database-backed interaction notifications |
-| Settings | Light/dark mode, Persisted preferences, follower visibility, logout, optional demo reset |
+| Profiles | View/edit profile, private galleries, approved follower access |
+| Connections | Incoming/outgoing follow requests, approve/decline/cancel, remove followers |
+| Messaging | Persistent account-to-account inbox, 8-second active-view refresh |
+| Notifications | Database-backed interaction and follow-approval notifications |
+| Settings | Light/dark mode, Persisted preferences, follower approval, password change, recovery codes, logout, demo reset |
 
 Registration, login and logout are backed by SQLite and a same-origin JSON API. The demo mode remains available without an account and stores its separate data in the browser. This is a development-stage multi-user application, not a deployed production service.
 
@@ -49,9 +50,30 @@ python -m playwright install chromium
 python scripts/capture_and_test.py
 ```
 
+## Account security and privacy (v0.3.0)
+
+- Private accounts approve new follow requests from Connections. Existing followers remain approved; remove them individually if needed.
+- In Settings, generate six high-entropy recovery codes after confirming the current password. Codes appear once; keep them offline. Regeneration invalidates earlier codes. Successful recovery or password change invalidates all earlier recovery codes and sessions; a new session is issued.
+- Login by username or email; email ownership verification and mail-based recovery are not implemented.
+- Open Messages, Notifications or Connections to check for changes every eight seconds while the page is visible and no form is being edited. This uses an authenticated lightweight inbox endpoint, not WebSocket or push delivery.
+
 ## Application screenshots
 
-New server-mode screenshots captured during browser verification: 
+v0.3.0 — actual browser screenshots from two fictional test accounts (no passwords or recovery codes are included):
+
+| Security settings | Password change |
+| --- | --- |
+| ![Security](docs/screenshots/24-account-security.jpg) | ![Password](docs/screenshots/25-password-change.jpg) |
+| **Recovery code setup** | **Recovery form** |
+| ![Setup](docs/screenshots/26-recovery-setup.jpg) | ![Recovery](docs/screenshots/27-account-recovery.jpg) |
+| **Locked private profile** | **Outgoing request** |
+| ![Private](docs/screenshots/28-private-profile.jpg) | ![Outgoing](docs/screenshots/29-outgoing-request.jpg) |
+| **Incoming request** | **Approved follower** |
+| ![Incoming](docs/screenshots/30-incoming-request.jpg) | ![Follower](docs/screenshots/31-approved-follower.jpg) |
+| **Approval notification** | **Unlocked gallery** |
+| ![Notification](docs/screenshots/32-follow-notification.jpg) | ![Gallery](docs/screenshots/33-approved-private-gallery.jpg) |
+
+v0.2.0 server-mode screenshots: 
 
 | Login | Registration |
 | --- | --- |
@@ -96,8 +118,8 @@ Previous v0.1 demo-mode screenshots (retained for module coverage):
 
 The API and database have been integration-tested with two accounts, including session persistence across server restarts, interaction isolation, and story expiry. Node server defaults to loopback; development storage is `data/vizorvia.sqlite`. Set `VIZORVIA_DB`, `HOST`, `PORT`, `PUBLIC_ORIGIN` and `SECURE_COOKIE=1` as appropriate for deployment. Do not expose the dev server to the internet without a production review and HTTPS.
 
-Limitations: no email verification/password reset, follow-request approval, moderation, push or real-time updates, pagination, object storage, or end-to-end encrypted messages. Follower-only visibility is implemented, but following does not require approval. Seeded accounts are fictional, cannot sign in, and do not reply. Recent-post/story/message windows are bounded. The static build supports demo mode only. Desktop browser smoke checks were performed; mobile, cross-browser, load and external security audits remain pending.
+Limitations: no email verification or mail-based password recovery, moderation, WebSocket/push delivery, pagination, object storage, or end-to-end encrypted messages. Code-based recovery requires generating and retaining recovery codes before losing account access. Existing followers remain approved after switching to private. Public profile metadata and direct messages are not restricted by private-gallery approval. Seeded accounts are fictional, cannot sign in, and do not reply. Recent-post/story/message windows are bounded. The static build supports demo mode only. Desktop browser smoke checks were performed; mobile, cross-browser, load and external security audits remain pending.
 
-Next: approved follow requests and account recovery → dedicated media storage and pagination → real-time communication → moderation and production/mobility testing.
+Next: dedicated media storage and pagination → WebSocket communication → moderation and production/mobile testing. A public GitHub repository is not a public hosted service.
 
 The six demo photo scenes were created for this project using AI. Captions and locations are illustrative, not verified photographs of those named locations. The initial local demo profile is prefilled and editable. The application does not incorporate Instagram branding or copied content.

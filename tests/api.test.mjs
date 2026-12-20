@@ -66,3 +66,74 @@ test('stored credentials are salted; stories expire; profile handles are unique'
     assert.throws(()=>store.action(a.id,{action:'profile',name:'Vera',handle:'mert'}),e=>e.status===409);
   }finally{store.close()}
 });
+
+test('private follow requests: cancellation, rejection, owner-only approval and follower removal',async()=>{
+  const {request:r,stop}=await start(':memory:');
+  try{
+    const a=await r('/api/register',account('privatename')),b=await r('/api/register',account('requester')),c=await r('/api/register',account('outsider'));
+    const aid=a.state.profile.id,bid=b.state.profile.id,ac=a.cookie,bc=b.cookie,cc=c.cookie;
+    await r('/api/action',{action:'privacy',private:true},ac);
+    const newPost=await r('/api/action',{action:'post',photo:0,caption:'Followers only'},ac);
+    const pid=newPost.state.posts.find(p=>p.author==='me').id;
+    await r('/api/action',{action:'story',photo:2,caption:'Private moment'},ac);
+    let res=await r('/api/action',{action:'follow',target:aid},bc);
+    assert.deepEqual(res.state.outgoing,[aid]);assert.ok(!res.state.following.includes(aid));assert.ok(!res.state.posts.some(p=>p.id===pid));
+    assert.ok(!(await r('/api/state',undefined,bc)).state.remoteStories.some(x=>x.author===aid));
+    assert.equal((await r('/api/action',{action:'approve-follow',target:bid},cc)).status,404);
+    let inbox=(await r('/api/inbox',undefined,ac)).inbox;assert.equal(inbox.requests[0].id,bid);assert.ok(inbox.notices.some(n=>n.kind==='follow-request'));
+    assert.deepEqual((await r('/api/action',{action:'follow',target:aid},bc)).state.outgoing,[]);
+    assert.equal((await r('/api/inbox',undefined,ac)).inbox.requests.length,0);
+    await r('/api/action',{action:'follow',target:aid},bc);
+    assert.equal((await r('/api/action',{action:'decline-follow',target:bid},ac)).status,200);
+    assert.deepEqual((await r('/api/state',undefined,bc)).state.outgoing,[]);
+    await r('/api/action',{action:'follow',target:aid},bc);
+    assert.equal((await r('/api/action',{action:'approve-follow',target:bid},ac)).status,200);
+    res=await r('/api/state',undefined,bc);
+    assert.deepEqual(res.state.following,[aid]);assert.equal(res.state.outgoing.length,0);assert.ok(res.state.posts.some(p=>p.id===pid));assert.ok(res.state.remoteStories.some(x=>x.author===aid));assert.ok(res.state.notices.some(n=>n.kind==='follow-approved'));
+    assert.deepEqual((await r('/api/inbox',undefined,ac)).inbox.followers,[bid]);
+    assert.equal((await r('/api/action',{action:'remove-follower',target:bid},ac)).status,200);
+    assert.ok(!(await r('/api/state',undefined,bc)).state.posts.some(p=>p.id===pid));
+    assert.equal((await r('/api/action',{action:'like',target:pid},bc)).status,404);
+    assert.equal((await r('/api/inbox')).status,401);
+  }finally{await stop()}
+});
+test('recovery codes and password change rotate sessions, invalidate old credentials and hide secrets',async()=>{
+ const {request:r,stop}=await start(':memory:');try{
+   const user=account('recoverytest'),oldPassword=user.password;
+   let a=await r('/api/register',user);const ac=a.cookie;
+   assert.equal((await r('/api/recovery-codes',{password:'wrong'},ac)).status,400);
+   assert.equal((await r('/api/recovery-codes',{password:oldPassword})).status,401);
+   let result=await r('/api/recovery-codes',{password:oldPassword},ac);
+   assert.equal(result.status,200);assert.equal(result.codes.length,6);assert.equal(new Set(result.codes).size,6);
+   assert.match(result.codes[0],/^[A-F0-9]{8}(?:-[A-F0-9]{8}){3}$/);
+   assert.equal(result.state.recoveryCount,6);assert.ok(!JSON.stringify(result.state).includes(result.codes[0]));
+   const oldCodes=result.codes;
+   result=await r('/api/recovery-codes',{password:oldPassword},ac);const codes=result.codes;
+   assert.ok(!codes.includes(oldCodes[0]));
+   assert.equal((await r('/api/recover',{login:user.handle,code:oldCodes[0],password:'new-fixture-password'})).status,400);
+   const reset=await r('/api/recover',{login:user.handle,code:codes[0],password:'new-fixture-password'});
+   assert.equal(reset.status,200);assert.equal(reset.state.recoveryCount,0);
+   assert.equal((await r('/api/state',undefined,ac)).status,401);
+   assert.equal((await r('/api/recover',{login:user.handle,code:codes[1],password:'another-fixture-password'})).status,400);
+   assert.equal((await r('/api/login',{login:user.handle,password:oldPassword})).status,401);
+   const fresh=await r('/api/login',{login:user.handle,password:'new-fixture-password'});
+   assert.equal(fresh.status,200);
+   const changed=await r('/api/change-password',{currentPassword:'new-fixture-password',password:'changed-fixture-password'},fresh.cookie);
+   assert.equal(changed.status,200);assert.notEqual(changed.cookie,fresh.cookie);
+   assert.equal((await r('/api/state',undefined,fresh.cookie)).status,401);
+   assert.equal((await r('/api/state',undefined,reset.cookie)).status,401);
+   assert.equal((await r('/api/state',undefined,changed.cookie)).status,200);
+   assert.equal((await r('/api/login',{login:user.handle,password:'changed-fixture-password'})).status,200);
+ }finally{await stop()}
+});
+test('inbox exposes no post media and expired sessions are rejected; recovery codes stored as hashes',()=>{
+  const store=createDatabase(':memory:');try{
+    const a=store.register(account('hashproof'));const codes=store.generateRecovery(a.id,account('hashproof').password);
+    assert.deepEqual(store.db.prepare('SELECT count(*) AS n FROM recovery_codes WHERE code_hash=?').get(codes[0]).n,0);
+    assert.match(store.db.prepare('SELECT code_hash FROM recovery_codes').get().code_hash,/^[a-f0-9]{64}$/);
+    const b=store.register(account('sender'));
+    store.action(b.id,{action:'message',target:a.id,text:'A message'});
+    const inbox=store.inbox(a.id);assert.equal(inbox.messages[b.id][0].text,'A message');assert.ok(!('posts' in inbox));assert.ok(!('people' in inbox));
+    const token=store.createSession(a.id);store.db.exec('UPDATE sessions SET expires=0');assert.equal(store.authenticate(token),null);
+  }finally{store.close()}
+});
