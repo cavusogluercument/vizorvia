@@ -1,27 +1,28 @@
 # VIZORVIA
 
-**Dünyayı kendi kadrajından gör.** — v0.1.0
+**Dünyayı kendi kadrajından gör.** — v0.2.0
 
 Fotoğraf ve an paylaşımına odaklanan özgün Türkçe sosyal ağ prototipi. Bağımsız marka kimliği ve responsive arayüz.
 
 [English README](README.md) · [Değişiklikler](CHANGELOG.md) · [Teknik mimari](docs/ARCHITECTURE.md) · [Test raporu](docs/TEST_REPORT.md)
 
-![Ana akış](docs/screenshots/01-feed.jpg)
+![Sunucu hesabı akışı](docs/screenshots/18-server-feed.jpg)
 
 ## Modüller
 
+- Gerçek kayıt, giriş, çıkış ve kalıcı SQLite veritabanı
 - Akış ve takip filtresi
-- Hikâyeler (Anlar)
+- Hikâyeler (Anlar), 24 saat süre
 - Keşfet ve arama
 - Fotoğraf paylaşımı, konum ve kategori
 - Beğeniler, yorumlar, koleksiyon
 - Profil düzenleme, üretici profili, takip etme/bırakma
-- Yerel demo mesajları ve bildirimler
-- Açık/koyu tema, yerel tercihler
+- Hesaplar arası kalıcı mesajlaşma ve etkileşim bildirimleri
+- Açık/koyu tema, takipçi görünürlüğü, ayrı çevrimdışı demo modu
 
 ## Çalıştırma
 
-Node.js 20 veya üzeri yeterlidir. Ek npm bağımlılığı yok.
+Node.js 22.13+ (24 önerilir) yeterlidir. Ek npm bağımlılığı yok.
 
 ```bash
 npm start
@@ -32,6 +33,18 @@ npm run build
 Tarayıcıda http://127.0.0.1:4173 adresini aç.
 
 ## Gerçek uygulama ekran görüntüleri
+
+| Giriş | Kayıt |
+| --- | --- |
+| ![Giriş](docs/screenshots/16-auth-login.jpg) | ![Kayıt](docs/screenshots/17-auth-register.jpg) |
+| **Sunucu akışı** | **Paylaşım** |
+| ![Akış](docs/screenshots/18-server-feed.jpg) | ![Paylaşım](docs/screenshots/19-server-create.jpg) |
+| **Kalıcı profil** | **Mesajlar** |
+| ![Profil](docs/screenshots/20-server-profile.jpg) | ![Mesajlar](docs/screenshots/21-server-messages.jpg) |
+| **Ayarlar** | **Bildirimler** |
+| ![Ayarlar](docs/screenshots/22-server-settings.jpg) | ![Bildirimler](docs/screenshots/23-server-notifications.jpg) |
+
+Önceki v0.1 demo ekranları:
 
 | Ekran | Görüntü |
 | --- | --- |
@@ -53,11 +66,12 @@ Tarayıcıda http://127.0.0.1:4173 adresini aç.
 
 ## Kısıtlar ve yol haritası
 
-Bu sürüm tarayıcı içinde yerel olarak çalışan bir MVP'dir. Gerçek kullanıcı kayıt ve giriş sistemi, veritabanı, ortak medya depolama, gerçek zamanlı mesajlaşma, sunucu tarafı erişim denetimi, 24 saatlik hikâye süresi ve moderasyon bulunmaz. Gizlilik ayarı gerçek erişim kontrolü sağlamaz. Gerçek mobil cihazda veya farklı tarayıcılarda doğrulama tamamlanmadı.
+v0.2.0 geliştirme aşamasındaki çok hesaplı bir uygulamadır. Sunuculu modda kayıt, giriş ve veri saklama çalışır; `npm run build` yalnızca statik demo üretir. Veritabanı varsayılan olarak `data/vizorvia.sqlite` dosyasındadır ve repoya eklenmez. 10 otomatik test geçti; tarayıcıda kayıt, paylaşım, yenileme, çıkış ve tekrar giriş doğrulandı. HTTPS ve üretim güvenlik denetimi olmadan internet erişimine açılması önerilmez.
 
-- v0.2: API, veritabanı ve kimlik doğrulama
-- v0.3: medya depolama ve gerçek gizlilik
+Henüz e-posta doğrulama, parola kurtarma, takip isteği onayı, canlı mesajlaşma/push, moderasyon, uçtan uca mesaj şifreleme ve ayrı medya depolama yoktur. Gizli profilde içerik takipçilere sınırlanır; takip onayı henüz bulunmaz. Örnek hesaplar kurgusaldır ve cevap vermez. Mobil ve üretim yük testi tamamlanmadı.
+
+- v0.3: takip onayı, hesap kurtarma, medya depolama ve sayfalama
 - v0.4: gerçek zamanlı iletişim ve bildirimler
-- v0.5: moderasyon ve mobil kalite testleri
+- v0.5: moderasyon, mobil kalite ve üretim güvenliği
 
 İsim araştırması: [ön kontrol](docs/NAME_CHECK.md). Kesin marka/alan adı uygunluğu garantisi değildir.

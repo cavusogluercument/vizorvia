@@ -1,33 +1,33 @@
 # VIZORVIA
 
-**A new perspective on photo-sharing.** · v0.1.0
+**A new perspective on photo-sharing.** · v0.2.0
 
 An original, responsive photo-sharing community prototype. VIZORVIA features an independent forest-green identity, curated photography, and a Turkish-language interface.
 
 [Turkish README](README.tr.md) · [Changelog](CHANGELOG.md) · [Architecture](docs/ARCHITECTURE.md) · [Test report](docs/TEST_REPORT.md) · [Name check](docs/NAME_CHECK.md)
 
-![Feed — actual application screenshot](docs/screenshots/01-feed.jpg)
+![Authenticated feed — actual application screenshot](docs/screenshots/18-server-feed.jpg)
 
 ## Features
 
 | Module | Implemented behavior |
 | --- | --- |
 | Feed | Seeded posts, following filter, creator suggestions |
-| Moments | Story viewer, previous/next, seen state, new local story |
+| Moments | Story viewer, previous/next, seen state, new story, 24-hour expiry |
 | Explore | Category filtering, text and creator search |
 | Publishing | Original demo images or local image upload (2 MB), captions, locations, categories, delete own post |
-| Post details | Like/unlike, comment, save, local deep-link sharing |
+| Post details | Like/unlike, comment, save, authenticated deep-link sharing |
 | Collection | Saved posts |
 | Profiles | View/edit profile, view creators, follow/unfollow |
-| Messaging | Local demo inbox and message composer |
-| Notifications | Seeded activity items |
-| Settings | Light/dark mode, local preferences, confirmed reset |
+| Messaging | Persistent account-to-account inbox and message composer |
+| Notifications | Database-backed interaction notifications |
+| Settings | Light/dark mode, Persisted preferences, follower visibility, logout, optional demo reset |
 
-All data and interactions are local to the browser. This is a single-browser prototype, not a deployed multi-user social network.
+Registration, login and logout are backed by SQLite and a same-origin JSON API. The demo mode remains available without an account and stores its separate data in the browser. This is a development-stage multi-user application, not a deployed production service.
 
 ## Quick start
 
-Node.js 20+ (no third-party npm dependencies):
+Node.js 22.13+ (24 recommended) (no third-party npm dependencies):
 
 ```bash
 npm start
@@ -36,8 +36,8 @@ npm start
 Open http://127.0.0.1:4173.
 
 ```bash
-npm test   # model unit tests
-npm run build # static files in dist/
+npm test   # model and API integration tests
+npm run build # static demo files in dist/ (no database/API)
 ```
 
 Optional browser checks:
@@ -51,7 +51,19 @@ python scripts/capture_and_test.py
 
 ## Application screenshots
 
-Actual screenshots from the running application (some reflect demo interactions).
+New server-mode screenshots captured during browser verification: 
+
+| Login | Registration |
+| --- | --- |
+| ![Login](docs/screenshots/16-auth-login.jpg) | ![Registration](docs/screenshots/17-auth-register.jpg) |
+| **Authenticated feed** | **Create post** |
+| ![Feed](docs/screenshots/18-server-feed.jpg) | ![Create](docs/screenshots/19-server-create.jpg) |
+| **Persisted profile** | **Messages** |
+| ![Profile](docs/screenshots/20-server-profile.jpg) | ![Messages](docs/screenshots/21-server-messages.jpg) |
+| **Settings** | **Notifications** |
+| ![Settings](docs/screenshots/22-server-settings.jpg) | ![Notifications](docs/screenshots/23-server-notifications.jpg) |
+
+Previous v0.1 demo-mode screenshots (retained for module coverage):
 
 | Feed | Explore |
 | --- | --- |
@@ -74,14 +86,18 @@ Actual screenshots from the running application (some reflect demo interactions)
 ## Project architecture
 
 - Native JavaScript ES modules, responsive HTML and CSS
-- Browser-local persistence using localStorage
+- SQLite persistence for registered accounts; separate localStorage demo state
+- Scrypt password hashing and hashed, expiring HttpOnly session tokens
+- JSON API with same-origin POST checks, account-scoped actions and media format/size validation
 - Dependency-free Node HTTP server
 - Node built-in test runner and GitHub Actions configuration
 
 ## Scope and roadmap
 
-Production user registration and authentication, shared database, real-time multi-user chat, push notifications, moderation, 24-hour story expiry and server-side media security are **not implemented**. The privacy switch is a preference only, not access control. The optional standalone Playwright suite has not been fully run because a standalone browser binary was unavailable in the delivery environment. Desktop managed-browser checks were completed; mobile device visual validation remains pending.
+The API and database have been integration-tested with two accounts, including session persistence across server restarts, interaction isolation, and story expiry. Node server defaults to loopback; development storage is `data/vizorvia.sqlite`. Set `VIZORVIA_DB`, `HOST`, `PORT`, `PUBLIC_ORIGIN` and `SECURE_COOKIE=1` as appropriate for deployment. Do not expose the dev server to the internet without a production review and HTTPS.
 
-Next: database and API → identity and media storage → real-time communication → moderation and mobile tests.
+Limitations: no email verification/password reset, follow-request approval, moderation, push or real-time updates, pagination, object storage, or end-to-end encrypted messages. Follower-only visibility is implemented, but following does not require approval. Seeded accounts are fictional, cannot sign in, and do not reply. Recent-post/story/message windows are bounded. The static build supports demo mode only. Desktop browser smoke checks were performed; mobile, cross-browser, load and external security audits remain pending.
+
+Next: approved follow requests and account recovery → dedicated media storage and pagination → real-time communication → moderation and production/mobility testing.
 
 The six demo photo scenes were created for this project using AI. Captions and locations are illustrative, not verified photographs of those named locations. The initial local demo profile is prefilled and editable. The application does not incorporate Instagram branding or copied content.

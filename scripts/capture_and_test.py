@@ -12,6 +12,7 @@ with sync_playwright() as p:
     errors=[]
     page.on('pageerror',lambda error:errors.append(str(error)))
     page.goto(base,wait_until='networkidle')
+    page.get_by_role('button',name='Demo modunu keşfet').click()
     def shot(name):
         page.wait_for_timeout(120)
         page.screenshot(path=str(shots/(name+'.png')), animations='disabled')

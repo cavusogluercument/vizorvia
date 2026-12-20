@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 — 2026-12-20
+
+- Added SQLite persistence, registration/login/logout, hashed sessions and scrypt passwords.
+- Added authenticated API for posts, stories, interactions, follows, messages, notices, profile and settings.
+- Added follower-only visibility, story expiry after 24 hours and separate demo mode.
+- Added eight genuine server-mode browser screenshots, API integration tests and revised bilingual documentation.
+- Development only: no real-time delivery, follow approvals, account recovery or production security audit.
+
 ## v0.1.0 — 2026-12-20
 
 - Original photo-sharing prototype with Turkish UI and responsive layout.

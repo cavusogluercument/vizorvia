@@ -1,0 +1,143 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
+import { PEOPLE, SEED_POSTS, CATEGORIES } from '../public/model.js';
+
+export class ApiError extends Error {
+  constructor(status, message) { super(message); this.status=status; }
+}
+export const bad=(m)=>{throw new ApiError(400,m)};
+const forbidden=()=>{throw new ApiError(403,'Bu işlem için yetkin yok.')};
+const missing=()=>{throw new ApiError(404,'İçerik bulunamadı.')};
+const now=()=>Date.now();
+const clean=(v,max)=>typeof v==='string'?v.trim().slice(0,max):'';
+const id=()=>randomUUID();
+export const hashToken=token=>createHash('sha256').update(token).digest('hex');
+export function passwordRecord(password) {
+  const salt=randomBytes(16).toString('hex');
+  return salt+':'+scryptSync(password,salt,64).toString('hex');
+}
+export function checkPassword(password,record) {
+  try { const [salt,hash]=record.split(':'); const expected=Buffer.from(hash,'hex');const actual=scryptSync(password,salt,64);return expected.length===actual.length&&timingSafeEqual(actual,expected); } catch{return false}
+}
+const userName=(v)=>clean(v,50);
+const handleName=(v)=>clean(v,24).toLowerCase();
+const emailName=(v)=>clean(v,254).toLowerCase();
+function validateProfile(data) {
+  const name=userName(data.name),handle=handleName(data.handle),bio=clean(data.bio,150);
+  if(name.length<2||! /^[a-z0-9_.]{3,24}$/.test(handle)) bad('Ad en az 2 karakter, kullanıcı adı 3–24 harf/rakam/nokta/alt çizgi olmalıdır.');
+  return {name,handle,bio};
+}
+function validateMedia(data) {
+  if(data.image) {
+    if(typeof data.image!=='string'||data.image.length>2_800_000) bad('Fotoğraf en fazla 2 MB olmalıdır.');
+    const m=/^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/.exec(data.image);
+    if(!m)bad('Desteklenmeyen görsel biçimi.');
+    const bytes=Buffer.from(m[2],'base64'); const format=m[1];
+    if(bytes.length>2*1024*1024||bytes.toString('base64').replace(/=+$/,'')!==m[2].replace(/=+$/,''))bad('Geçersiz görsel.');
+    const valid= format==='png'?bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')):format==='jpeg'?bytes[0]===255&&bytes[1]===216&&bytes[2]===255:format==='webp'?bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP':/^GIF8[79]a$/.test(bytes.toString('ascii',0,6));
+    if(!valid)bad('Görsel dosyası belirtilen biçimle eşleşmiyor.');
+    return {image:data.image,photo:null};
+  }
+  if(!Number.isInteger(data.photo)||data.photo<0||data.photo>5)bad('Bir fotoğraf seç.');
+  return {photo:data.photo,image:null};
+}
+const schema=`
+PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS users (
+ id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE COLLATE NOCASE, email TEXT UNIQUE COLLATE NOCASE, password TEXT,
+ name TEXT NOT NULL, bio TEXT NOT NULL DEFAULT '', avatar TEXT NOT NULL, color TEXT NOT NULL,
+ category TEXT NOT NULL DEFAULT 'Topluluk üyesi', demo INTEGER NOT NULL DEFAULT 0, theme TEXT NOT NULL DEFAULT 'light',
+ private INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires);
+CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,photo INTEGER,image TEXT,caption TEXT NOT NULL,location TEXT NOT NULL,category TEXT NOT NULL,seed_likes INTEGER NOT NULL DEFAULT 0,created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS likes (user_id TEXT REFERENCES users(id) ON DELETE CASCADE,post_id TEXT REFERENCES posts(id) ON DELETE CASCADE,PRIMARY KEY(user_id,post_id));
+CREATE TABLE IF NOT EXISTS saved (user_id TEXT REFERENCES users(id) ON DELETE CASCADE,post_id TEXT REFERENCES posts(id) ON DELETE CASCADE,PRIMARY KEY(user_id,post_id));
+CREATE TABLE IF NOT EXISTS follows (user_id TEXT REFERENCES users(id) ON DELETE CASCADE,target_id TEXT REFERENCES users(id) ON DELETE CASCADE,PRIMARY KEY(user_id,target_id));
+CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY,user_id TEXT REFERENCES users(id) ON DELETE CASCADE,post_id TEXT REFERENCES posts(id) ON DELETE CASCADE,text TEXT NOT NULL,created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS stories (id TEXT PRIMARY KEY,user_id TEXT REFERENCES users(id) ON DELETE CASCADE,photo INTEGER,image TEXT,caption TEXT NOT NULL,created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS seen (user_id TEXT REFERENCES users(id) ON DELETE CASCADE,story_id TEXT REFERENCES stories(id) ON DELETE CASCADE,PRIMARY KEY(user_id,story_id));
+CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,from_id TEXT REFERENCES users(id) ON DELETE CASCADE,to_id TEXT REFERENCES users(id) ON DELETE CASCADE,text TEXT NOT NULL,created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS notices(id TEXT PRIMARY KEY,user_id TEXT REFERENCES users(id) ON DELETE CASCADE,actor_id TEXT REFERENCES users(id) ON DELETE CASCADE,kind TEXT NOT NULL,target TEXT NOT NULL,read INTEGER NOT NULL DEFAULT 0,created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS posts_user ON posts(user_id,created);
+CREATE INDEX IF NOT EXISTS comments_post ON comments(post_id,created);
+CREATE INDEX IF NOT EXISTS msg_from ON messages(from_id,to_id,created);
+CREATE INDEX IF NOT EXISTS msg_to ON messages(to_id,from_id,created);
+CREATE INDEX IF NOT EXISTS notice_user ON notices(user_id,created);
+`;
+export function createDatabase(file='data/vizorvia.sqlite') {
+  if(file!==':memory:') mkdirSync(dirname(file),{recursive:true});
+  const db=new DatabaseSync(file);
+  db.exec('PRAGMA busy_timeout=5000;'); if(file!==':memory:') db.exec('PRAGMA journal_mode=WAL;');
+  db.exec(schema);
+  const run=(sql,...args)=>db.prepare(sql).run(...args);
+  const get=(sql,...args)=>db.prepare(sql).get(...args);
+  const all=(sql,...args)=>db.prepare(sql).all(...args);
+  const transaction=fn=>{db.exec('BEGIN IMMEDIATE');try{const value=fn();db.exec('COMMIT');return value}catch(e){db.exec('ROLLBACK');throw e}};
+  const insertUser=db.prepare('INSERT OR IGNORE INTO users (id,handle,name,bio,avatar,color,category,demo,created) VALUES (?,?,?,?,?,?,?,?,?)');
+  const insertPost=db.prepare('INSERT OR IGNORE INTO posts (id,user_id,photo,image,caption,location,category,seed_likes,created) VALUES (?,?,?,?,?,?,?,?,?)');
+  // One-time fixture import; a seed marker prevents resurrecting deleted records.
+  db.exec('CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)');
+  if(!get("SELECT value FROM meta WHERE key='seeded'"))transaction(()=>{
+    for(const p of PEOPLE) insertUser.run(p.id,p.handle,p.name,p.bio,p.avatar,p.color,p.category,1,now());
+    for(const [i,p] of SEED_POSTS.entries()){insertPost.run(p.id,p.author,p.photo,null,p.caption,p.location,p.category,p.likes,now()-(i+1)*3600000);for(const [j,c] of p.comments.entries())run('INSERT OR IGNORE INTO comments VALUES(?,?,?,?,?)','seed-'+p.id+'-'+j,c.author,p.id,c.text,now()-(i+1)*3500000)}
+    for(const [i,p] of PEOPLE.entries())run('INSERT OR IGNORE INTO stories VALUES(?,?,?,?,?,?)','story-'+p.id,p.id,i,null,['Sessiz sabahlar','Kahve molası','Işığın ritmi','Günün bir karesi','Küçük anlar','Bir sonraki rota'][i],now());
+    run("INSERT INTO meta VALUES('seeded','1')");
+  });
+  const publicUser=u=>({id:u.id,name:u.name,handle:u.handle,bio:u.bio,avatar:u.avatar,color:u.color,category:u.category,private:!!u.private,demo:!!u.demo});
+  const actor=(u,x)=>x===u?'me':x;
+  const user=(uid)=>get('SELECT * FROM users WHERE id=?',uid);
+  const canView=(uid,target)=>uid===target||!user(target)?.private||!!get('SELECT 1 FROM follows WHERE user_id=? AND target_id=?',uid,target);
+  const post=(uid,pid)=>{const p=get('SELECT * FROM posts WHERE id=?',pid);if(!p||!canView(uid,p.user_id))missing();return p};
+  const actualTarget=(uid,target)=>target==='me'?uid:target;
+  const ensureTarget=(uid,t)=>{let tid=actualTarget(uid,t);if(tid===uid||!user(tid))bad('Geçersiz kullanıcı.');return tid};
+  function notice(userId,actorId,kind,target) { if(userId!==actorId)run('INSERT INTO notices VALUES(?,?,?,?,?,?,?)',id(),userId,actorId,kind,target,0,now()); }
+  function register(data) {
+    const p=validateProfile(data); const email=emailName(data.email);
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||typeof data.password!=='string'||data.password.length<10||data.password.length>128)bad('Geçerli e-posta ve 10–128 karakter parola gir.');
+    const uid=id();const av=p.name.split(/\s+/).slice(0,2).map(x=>x[0]).join('').toLocaleUpperCase('tr');
+    try{run('INSERT INTO users(id,handle,email,password,name,bio,avatar,color,created) VALUES(?,?,?,?,?,?,?,?,?)',uid,p.handle,email,passwordRecord(data.password),p.name,p.bio,av,'#b4d891',now())}catch(e){if(String(e).includes('UNIQUE')) throw new ApiError(409,'Bu kullanıcı adı veya e-posta kullanımda.');throw e}
+    return user(uid);
+  }
+  const dummy=passwordRecord('not-a-real-password-1234');
+  function login(data){const key=clean(data.login,254).toLowerCase();const pw=data.password;if(typeof pw!=='string'||pw.length>128)throw new ApiError(401,'Kullanıcı adı veya parola yanlış.');const u=get('SELECT * FROM users WHERE demo=0 AND (email=? OR handle=?)',key,key);const match=checkPassword(pw,u?.password||dummy);if(!u||!match)throw new ApiError(401,'Kullanıcı adı veya parola yanlış.');return u}
+  function createSession(uid){const token=randomBytes(32).toString('hex');run('DELETE FROM sessions WHERE expires<=?',now());run('INSERT INTO sessions VALUES(?,?,?)',hashToken(token),uid,now()+7*86400000);return token}
+  function authenticate(token){if(!/^[a-f0-9]{64}$/.test(token||''))return null;return get('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>?',hashToken(token),now())||null}
+  function logout(token){if(token)run('DELETE FROM sessions WHERE token=?',hashToken(token))}
+  function state(uid){
+    const u=user(uid);if(!u)throw new ApiError(401,'Oturum aç.');
+    const following=all('SELECT target_id FROM follows WHERE user_id=?',uid).map(x=>x.target_id);
+    const people=all('SELECT * FROM users WHERE id<>? ORDER BY demo ASC, created DESC LIMIT 500',uid).map(publicUser);
+    const liked=all('SELECT post_id FROM likes WHERE user_id=?',uid).map(x=>x.post_id);
+    const saved=all('SELECT post_id FROM saved WHERE user_id=?',uid).map(x=>x.post_id);
+    const posts=all('SELECT p.*, (SELECT COUNT(*) FROM likes l WHERE l.post_id=p.id) AS live_likes FROM posts p JOIN users u ON u.id=p.user_id WHERE (u.private=0 OR u.id=? OR EXISTS(SELECT 1 FROM follows f WHERE f.user_id=? AND f.target_id=u.id)) ORDER BY p.created DESC LIMIT 100',uid,uid).map(p=>({id:p.id,author:actor(uid,p.user_id),photo:p.photo,image:p.image,caption:p.caption,location:p.location,category:p.category,likes:p.seed_likes+p.live_likes-(liked.includes(p.id)?1:0),time:time(p.created),comments:all('SELECT user_id,text FROM comments WHERE post_id=? ORDER BY created LIMIT 100',p.id).map(c=>({author:actor(uid,c.user_id),text:c.text}))}));
+    const stories=all('SELECT s.*, EXISTS(SELECT 1 FROM seen x WHERE x.user_id=? AND x.story_id=s.id) AS seen FROM stories s JOIN users u ON u.id=s.user_id WHERE s.created>? AND (u.private=0 OR u.id=? OR EXISTS(SELECT 1 FROM follows f WHERE f.user_id=? AND f.target_id=u.id)) ORDER BY s.created ASC LIMIT 100',uid,now()-86400000,uid,uid).map(x=>({id:x.id,author:actor(uid,x.user_id),photo:x.photo,image:x.image,caption:x.caption,seen:!!x.seen}));
+    const messages={};for(const m of all('SELECT * FROM messages WHERE from_id=? OR to_id=? ORDER BY created DESC LIMIT 200',uid,uid).reverse()){const peer=m.from_id===uid?m.to_id:m.from_id;(messages[peer]??=[]).push({from:actor(uid,m.from_id),text:m.text,time:time(m.created)})}
+    const notices=all('SELECT * FROM notices WHERE user_id=? ORDER BY created DESC LIMIT 100',uid).map(n=>({id:n.id,actor:n.actor_id,kind:n.kind,target:n.target,read:!!n.read,time:time(n.created)}));
+    return {version:2,profile:publicUser(u),people,posts,liked,saved,following,seen:stories.filter(x=>x.seen).map(x=>x.author),theme:u.theme,privacy:!!u.private,readNotices:!notices.some(x=>!x.read),messages,stories:stories.filter(x=>x.author==='me'),remoteStories:stories,notices,mode:'server'};
+  }
+  function toggleRow(table,uid,col,target){if(!['likes','saved','follows'].includes(table)||!['post_id','target_id'].includes(col))throw Error('Internal invalid table');if(get('SELECT 1 FROM '+table+' WHERE user_id=? AND '+col+'=?',uid,target)){run('DELETE FROM '+table+' WHERE user_id=? AND '+col+'=?',uid,target);return false}run('INSERT INTO '+table+' VALUES (?,?)',uid,target);return true}
+  function action(uid,data){const a=data.action,v=data.target;return transaction(()=>{
+    switch(a){
+      case 'post':{const m=validateMedia(data);const c=CATEGORIES.slice(1).includes(data.category)?data.category:'Yaşam';run('INSERT INTO posts(id,user_id,photo,image,caption,location,category,created) VALUES(?,?,?,?,?,?,?,?)',id(),uid,m.photo,m.image,clean(data.caption,1200),clean(data.location,80),c,now());break}
+      case 'delete':{const p=post(uid,v);if(p.user_id!==uid)forbidden();run('DELETE FROM posts WHERE id=?',v);break}
+      case 'like':{const p=post(uid,v);if(toggleRow('likes',uid,'post_id',v))notice(p.user_id,uid,'like',v);break}
+      case 'save':post(uid,v);toggleRow('saved',uid,'post_id',v);break;
+      case 'comment':{const p=post(uid,v),t=clean(data.text,500);if(!t)bad('Yorum boş olamaz.');run('INSERT INTO comments VALUES(?,?,?,?,?)',id(),uid,v,t,now());notice(p.user_id,uid,'comment',v);break}
+      case 'follow':{const t=ensureTarget(uid,v);if(toggleRow('follows',uid,'target_id',t))notice(t,uid,'follow',uid);break}
+      case 'message':{const t=ensureTarget(uid,v),msg=clean(data.text,1000);if(!msg)bad('Mesaj boş olamaz.');run('INSERT INTO messages VALUES(?,?,?,?,?)',id(),uid,t,msg,now());notice(t,uid,'message',uid);break}
+      case 'profile':{const p=validateProfile(data),av=p.name.split(/\s+/).slice(0,2).map(x=>x[0]).join('').toLocaleUpperCase('tr');try{run('UPDATE users SET name=?,handle=?,bio=?,avatar=? WHERE id=?',p.name,p.handle,p.bio,av,uid)}catch(e){if(String(e).includes('UNIQUE'))throw new ApiError(409,'Kullanıcı adı kullanımda.');throw e}break}
+      case 'theme':if(!['light','dark'].includes(data.theme))bad('Tema geçersiz.');run('UPDATE users SET theme=? WHERE id=?',data.theme,uid);break;
+      case 'privacy':run('UPDATE users SET private=? WHERE id=?',data.private===true?1:0,uid);break;
+      case 'story':{const m=validateMedia(data);run('DELETE FROM stories WHERE created<=?',now()-86400000);run('INSERT INTO stories VALUES(?,?,?,?,?,?)',id(),uid,m.photo,m.image,clean(data.caption,1200),now());break}
+      case 'seen':{const s=get('SELECT * FROM stories WHERE id=? AND created>?',v,now()-86400000);if(!s||!canView(uid,s.user_id))missing();run('INSERT OR IGNORE INTO seen VALUES(?,?)',uid,v);break}
+      case 'read-notices':run('UPDATE notices SET read=1 WHERE user_id=?',uid);break;
+      default:bad('Geçersiz işlem.');
+    }
+    return state(uid);
+  })}
+  return {db,register,login,createSession,authenticate,logout,state,action,close:()=>db.close()};
+}
+function time(t){const mins=Math.floor((now()-t)/60000);if(mins<1)return 'Şimdi';if(mins<60)return mins+' dk önce';if(mins<1440)return Math.floor(mins/60)+' saat önce';return Math.floor(mins/1440)+' gün önce'}

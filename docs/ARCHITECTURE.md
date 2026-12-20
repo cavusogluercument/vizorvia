@@ -1,17 +1,25 @@
-# Architecture
+# Architecture — v0.2.0
 
 ```text
-Browser UI
-  ├── public/app.js: render, navigation and interaction
-  ├── public/model.js: state, sample data and pure operations
-  ├── public/style.css: original visual system, responsive layout
-  └── localStorage: vizorvia.v1
-Local Node server (server.mjs) -> public/
-Static build (npm run build) -> dist/
+Browser: HTML/CSS/ES modules
+  ├── app.js: rendering, authentication, navigation, async actions
+  ├── model.js: fixture data and offline demo operations
+  └── server mode: same-origin fetch + HttpOnly session cookie
+                      ↓
+Node HTTP server (server.mjs)
+  ├── GET  /api/health, /api/state
+  ├── POST /api/register, /api/login, /api/logout
+  └── POST /api/action (allowlisted actions)
+                      ↓
+src/database.mjs → SQLite (local file, WAL)
+  users, sessions, posts, likes, saved, follows, comments,
+  stories, seen, messages, notices, meta
 ```
 
-State: profile, posts, liked and saved identifiers, follows, stories, seen markers, theme, chat messages and notification read flag. Local interactions re-render the UI and persist to the browser.
+Scrypt password hashing with per-user salts; random expiring tokens stored as SHA-256 digests. POST requires same origin, JSON and a bounded request size. Login/registration rate limit is process-local. API uses prepared statements, transactional mutations, per-account authorization and follower visibility checks. Upload validation checks allowed data-URI type, base64, size and file signature; this is not full content inspection. Text is escaped in the UI.
 
-Local server binds on 127.0.0.1 and applies path and header checks. User text is escaped; image uploads are client-side restricted to PNG/JPEG/WEBP/GIF and 2 MB. Storage failures display a warning. These controls do not replace server authentication, authorization, upload inspection, moderation or encryption.
+Seeded fictional creator fixtures are imported once. They cannot authenticate. User-created content is persisted in SQLite; the static demo stores its own state in localStorage. Session and application database files are gitignored.
 
-User-created content and messages remain local. A demo deep link can reference a post in the same browser; it does not transfer that post to other users.
+Story visibility expires after 24 hours. Messages and notifications are stored (not WebSocket/push); reload or settings refresh to see changes. Privacy is follower-only without request approval. State windows are bounded (100 posts/stories/notices, 200 messages and 500 people). Media stored as base64 in SQLite is appropriate only for a low-volume development prototype.
+
+Run `npm start` on loopback by default. For HTTPS reverse proxy deployments configure PUBLIC_ORIGIN and SECURE_COOKIE=1. Production still requires rate-limit persistence, abuse controls, media scanning/storage, account recovery, monitoring, backups, pagination and independent security review.

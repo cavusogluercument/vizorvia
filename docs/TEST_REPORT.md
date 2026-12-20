@@ -15,3 +15,11 @@ Observed: feed loads; Nature filter returns two cards; story next changes Ada to
 ## Verification boundaries
 
 Standalone Playwright suite is provided for reproduction but did not complete in the environment due to a missing standalone Chromium executable. The managed browser was used for manual smoke checks instead. Full upload, profile editing submission, story creation, reset, mobile viewport, cross-browser, load, security, accessibility and production multi-user tests are not claimed.
+
+## v0.2.0 — 20 December 2026
+
+- `npm test`: **10 passed, 0 failed** (8 model tests + 2 integration/database tests).
+- Tested API health/authentication, cross-origin rejection, validation, duplicate accounts, two-account persistence, posting, likes/comments/saves/follows, messaging/notices, ownership checks, follower visibility, story expiry, session revocation, password hashing, restart persistence, and theme persistence.
+- `npm run build`: successful static demo export.
+- Managed browser: actual registration, authenticated feed, post creation, profile gallery, page reload persistence, messages and settings rendering, logout/login and notification screen checked. Eight additional actual screenshots (16–23).
+- API integration tests verify cross-account interaction; live browser messaging and notification delivery between two accounts were not separately tested. No full mobile/cross-browser, production load or external security validation.
