@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {initialState,toggle,findPosts,addComment,publishPost,sendMessage,loadState} from '../public/model.js';
+test('seed is independent per session',()=>{const one=initialState(),two=initialState();one.posts[0].comments.push({text:'x'});assert.notEqual(one.posts[0].comments.length,two.posts[0].comments.length)});
+test('like/save/follow toggle is reversible',()=>{assert.deepEqual(toggle(toggle([],'a'),'a'),[]);assert.deepEqual(toggle(['a'],'b'),['a','b'])});
+test('category and Turkish search',()=>{const s=initialState();assert.equal(findPosts(s.posts,'Doğa').length,2);assert.equal(findPosts(s.posts,'Tümü','İSTANBUL').length,2)});
+test('comment trims and validates',()=>{const s=initialState();assert.equal(addComment(s,'p1',' '),false);assert.equal(addComment(s,'nothing','test'),false);assert.equal(addComment(s,'p1',' Güzel! '),true);assert.equal(s.posts[0].comments.at(-1).text,'Güzel!')});
+test('posting validates and prepends',()=>{const s=initialState();assert.equal(publishPost(s,{caption:'x'}),null);const post=publishPost(s,{photo:0,caption:' Yeni ',category:'Doğa',location:'Trabzon'});assert.equal(s.posts[0],post);assert.equal(post.author,'me');assert.equal(post.caption,'Yeni');assert.equal(post.category,'Doğa')});
+test('messages validate peer and text',()=>{const s=initialState();assert.equal(sendMessage(s,'bad','Hello'),false);assert.equal(sendMessage(s,'ada','  '),false);assert.equal(sendMessage(s,'ada',' Merhaba '),true);assert.equal(s.messages.ada.at(-1).text,'Merhaba')});
+test('storage recovers invalid state',()=>{assert.equal(loadState({getItem:()=>'bad'}).posts.length,6);assert.equal(loadState({getItem:()=>'{"version":1}'}).posts.length,6)});
+test('storage loads preferences',()=>{const s=initialState();s.theme='dark';assert.equal(loadState({getItem:()=>JSON.stringify(s)}).theme,'dark')});
