@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 import { PEOPLE, SEED_POSTS, CATEGORIES } from '../public/model.js';
+import {parseVideo} from './video.mjs';
 
 export class ApiError extends Error {
   constructor(status, message) { super(message); this.status=status; }
@@ -53,6 +54,12 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires);
 CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,photo INTEGER,image TEXT,caption TEXT NOT NULL,location TEXT NOT NULL,category TEXT NOT NULL,seed_likes INTEGER NOT NULL DEFAULT 0,created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS videos(post_id TEXT PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,content BLOB NOT NULL,mime TEXT NOT NULL,duration REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS blocks(blocker_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,blocked_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,created INTEGER NOT NULL,PRIMARY KEY(blocker_id,blocked_id));
+CREATE INDEX IF NOT EXISTS blocks_blocked ON blocks(blocked_id);
+CREATE TABLE IF NOT EXISTS moderators(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY,reporter_id TEXT NOT NULL REFERENCES users(id),post_id TEXT NOT NULL,author_id TEXT NOT NULL REFERENCES users(id),reason TEXT NOT NULL,caption TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',created INTEGER NOT NULL,reviewed_by TEXT REFERENCES users(id),reviewed_at INTEGER,UNIQUE(reporter_id,post_id));
+CREATE INDEX IF NOT EXISTS reports_status ON reports(status,created);
 CREATE TABLE IF NOT EXISTS likes (user_id TEXT REFERENCES users(id) ON DELETE CASCADE,post_id TEXT REFERENCES posts(id) ON DELETE CASCADE,PRIMARY KEY(user_id,post_id));
 CREATE TABLE IF NOT EXISTS saved (user_id TEXT REFERENCES users(id) ON DELETE CASCADE,post_id TEXT REFERENCES posts(id) ON DELETE CASCADE,PRIMARY KEY(user_id,post_id));
 CREATE TABLE IF NOT EXISTS follows (user_id TEXT REFERENCES users(id) ON DELETE CASCADE,target_id TEXT REFERENCES users(id) ON DELETE CASCADE,PRIMARY KEY(user_id,target_id));
@@ -93,10 +100,24 @@ export function createDatabase(file='data/vizorvia.sqlite') {
   const publicUser=u=>({id:u.id,name:u.name,handle:u.handle,bio:u.bio,avatar:u.avatar,color:u.color,category:u.category,private:!!u.private,demo:!!u.demo});
   const actor=(u,x)=>x===u?'me':x;
   const user=(uid)=>get('SELECT * FROM users WHERE id=?',uid);
-  const canView=(uid,target)=>uid===target||!user(target)?.private||!!get('SELECT 1 FROM follows WHERE user_id=? AND target_id=?',uid,target);
+  const isBlocked=(uid,target)=>!!get('SELECT 1 FROM blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?)',uid,target,target,uid);
+  const canView=(uid,target)=>uid===target||(!isBlocked(uid,target)&&(!user(target)?.private||!!get('SELECT 1 FROM follows WHERE user_id=? AND target_id=?',uid,target)));
+  const hidden=(uid)=>new Set(all('SELECT blocker_id,blocked_id FROM blocks WHERE blocker_id=? OR blocked_id=?',uid,uid).map(b=>b.blocker_id===uid?b.blocked_id:b.blocker_id));
+  const canModerate=(uid)=>!!get('SELECT 1 FROM moderators WHERE user_id=?',uid);
+  function getVideo(uid,pid){post(uid,pid);const v=get('SELECT content,mime,duration FROM videos WHERE post_id=?',pid);if(!v)missing();return {...v,content:Buffer.from(v.content)}}
+  function grantModerator(handle){const u=get('SELECT * FROM users WHERE handle=? AND demo=0',handle);if(!u)missing();run('INSERT OR IGNORE INTO moderators VALUES(?,?)',u.id,now());return publicUser(u)}
+  function moderation(uid){if(!canModerate(uid))forbidden();return all("SELECT r.*,a.handle AS author_handle,rp.handle AS reporter_handle FROM reports r JOIN users a ON a.id=r.author_id JOIN users rp ON rp.id=r.reporter_id ORDER BY CASE r.status WHEN 'pending' THEN 0 ELSE 1 END,r.created DESC LIMIT 100").map(r=>({id:r.id,post:r.post_id,author:r.author_handle,reporter:r.reporter_handle,reason:r.reason,caption:r.caption,status:r.status,time:time(r.created)}))}
+  function eventRecipients(uid,data){
+    let targets=[uid],a=data.action,v=data.target;if(['follow','approve-follow','decline-follow','remove-follower','message','block','unblock'].includes(a)&&typeof v==='string')targets.push(v);
+    if(['like','comment'].includes(a)){const row=get('SELECT user_id FROM posts WHERE id=?',v);if(row)targets.push(row.user_id)}
+    if(a==='report')targets.push(...all('SELECT user_id FROM moderators').map(r=>r.user_id));
+    if(a==='review-report'){const r=get('SELECT author_id,reporter_id FROM reports WHERE id=?',v);if(r)targets.push(r.author_id,r.reporter_id);targets.push(...all('SELECT user_id FROM moderators').map(r=>r.user_id))}
+    return [...new Set(targets)];
+  }
+
   const post=(uid,pid)=>{const p=get('SELECT * FROM posts WHERE id=?',pid);if(!p||!canView(uid,p.user_id))missing();return p};
   const actualTarget=(uid,target)=>target==='me'?uid:target;
-  const ensureTarget=(uid,t)=>{let tid=actualTarget(uid,t);if(tid===uid||!user(tid))bad('Geçersiz kullanıcı.');return tid};
+  const ensureTarget=(uid,t,allowBlocked=false)=>{let tid=actualTarget(uid,t);if(tid===uid||!user(tid))bad('Geçersiz kullanıcı.');if(!allowBlocked&&isBlocked(uid,tid))forbidden();return tid};
   function clearFollowNotice(target,requester){run("DELETE FROM notices WHERE user_id=? AND actor_id=? AND kind='follow-request'",target,requester)}
   function notice(userId,actorId,kind,target) { if(userId!==actorId)run('INSERT INTO notices VALUES(?,?,?,?,?,?,?)',id(),userId,actorId,kind,target,0,now()); }
   function register(data) {
@@ -137,8 +158,8 @@ export function createDatabase(file='data/vizorvia.sqlite') {
   }
   function inbox(uid){
     if(!user(uid))throw new ApiError(401,'Oturum aç.');
-    const messages={};for(const m of all('SELECT * FROM messages WHERE from_id=? OR to_id=? ORDER BY created DESC LIMIT 200',uid,uid).reverse()){const peer=m.from_id===uid?m.to_id:m.from_id;(messages[peer]??=[]).push({id:m.id,from:actor(uid,m.from_id),text:m.text,time:time(m.created)})}
-    const notices=all('SELECT * FROM notices WHERE user_id=? ORDER BY created DESC LIMIT 100',uid).map(n=>({id:n.id,actor:n.actor_id,kind:n.kind,target:n.target,read:!!n.read,time:time(n.created)}));
+    const blocked=hidden(uid);const messages={};for(const m of all('SELECT * FROM messages WHERE from_id=? OR to_id=? ORDER BY created DESC LIMIT 200',uid,uid).reverse()){const peer=m.from_id===uid?m.to_id:m.from_id;if(blocked.has(peer))continue;(messages[peer]??=[]).push({id:m.id,from:actor(uid,m.from_id),text:m.text,time:time(m.created)})}
+    const notices=all('SELECT * FROM notices WHERE user_id=? ORDER BY created DESC LIMIT 100',uid).filter(n=>!blocked.has(n.actor_id)).map(n=>({id:n.id,actor:n.actor_id,kind:n.kind,target:n.target,read:!!n.read,time:time(n.created)}));
     const requests=all('SELECT requester_id,created FROM follow_requests WHERE target_id=? ORDER BY created DESC LIMIT 100',uid).map(r=>({id:r.requester_id,time:time(r.created)}));
     const outgoing=all('SELECT target_id FROM follow_requests WHERE requester_id=?',uid).map(x=>x.target_id);
     const following=all('SELECT target_id FROM follows WHERE user_id=?',uid).map(x=>x.target_id);
@@ -147,17 +168,44 @@ export function createDatabase(file='data/vizorvia.sqlite') {
   }
   function state(uid){
     const u=user(uid);if(!u)throw new ApiError(401,'Oturum aç.');
-    const people=all('SELECT * FROM users WHERE id<>? ORDER BY demo ASC, created DESC LIMIT 500',uid).map(publicUser);
+    const blocked=hidden(uid);const people=all('SELECT * FROM users WHERE id<>? ORDER BY demo ASC, created DESC LIMIT 500',uid).filter(p=>!blocked.has(p.id)).map(publicUser);
     const liked=all('SELECT post_id FROM likes WHERE user_id=?',uid).map(x=>x.post_id);
     const saved=all('SELECT post_id FROM saved WHERE user_id=?',uid).map(x=>x.post_id);
-    const posts=all('SELECT p.*, (SELECT COUNT(*) FROM likes l WHERE l.post_id=p.id) AS live_likes FROM posts p JOIN users u ON u.id=p.user_id WHERE (u.private=0 OR u.id=? OR EXISTS(SELECT 1 FROM follows f WHERE f.user_id=? AND f.target_id=u.id)) ORDER BY p.created DESC LIMIT 100',uid,uid).map(p=>({id:p.id,author:actor(uid,p.user_id),photo:p.photo,image:p.image,caption:p.caption,location:p.location,category:p.category,likes:p.seed_likes+p.live_likes-(liked.includes(p.id)?1:0),time:time(p.created),comments:all('SELECT user_id,text FROM comments WHERE post_id=? ORDER BY created LIMIT 100',p.id).map(c=>({author:actor(uid,c.user_id),text:c.text}))}));
-    const stories=all('SELECT s.*, EXISTS(SELECT 1 FROM seen x WHERE x.user_id=? AND x.story_id=s.id) AS seen FROM stories s JOIN users u ON u.id=s.user_id WHERE s.created>? AND (u.private=0 OR u.id=? OR EXISTS(SELECT 1 FROM follows f WHERE f.user_id=? AND f.target_id=u.id)) ORDER BY s.created ASC LIMIT 100',uid,now()-86400000,uid,uid).map(x=>({id:x.id,author:actor(uid,x.user_id),photo:x.photo,image:x.image,caption:x.caption,seen:!!x.seen}));
-    return {version:3,profile:publicUser(u),people,posts,liked,saved,seen:stories.filter(x=>x.seen).map(x=>x.author),theme:u.theme,privacy:!!u.private,stories:stories.filter(x=>x.author==='me'),remoteStories:stories,mode:'server',recoveryCount:get('SELECT COUNT(*) AS n FROM recovery_codes WHERE user_id=?',uid).n,...inbox(uid)};
+    const posts=all('SELECT p.*,v.duration AS video_duration, (SELECT COUNT(*) FROM likes l WHERE l.post_id=p.id) AS live_likes FROM posts p JOIN users u ON u.id=p.user_id LEFT JOIN videos v ON v.post_id=p.id WHERE (u.private=0 OR u.id=? OR EXISTS(SELECT 1 FROM follows f WHERE f.user_id=? AND f.target_id=u.id)) AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.blocker_id=? AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=?)) ORDER BY p.created DESC LIMIT 100',uid,uid,uid,uid).map(p=>({id:p.id,author:actor(uid,p.user_id),photo:p.photo,image:p.image,video:p.video_duration!=null?{duration:p.video_duration,url:'/api/media/'+p.id}:null,caption:p.caption,location:p.location,category:p.category,likes:p.seed_likes+p.live_likes-(liked.includes(p.id)?1:0),time:time(p.created),comments:all('SELECT user_id,text FROM comments WHERE post_id=? ORDER BY created LIMIT 100',p.id).filter(c=>!blocked.has(c.user_id)).map(c=>({author:actor(uid,c.user_id),text:c.text}))}));
+    const stories=all('SELECT s.*, EXISTS(SELECT 1 FROM seen x WHERE x.user_id=? AND x.story_id=s.id) AS seen FROM stories s JOIN users u ON u.id=s.user_id WHERE s.created>? AND (u.private=0 OR u.id=? OR EXISTS(SELECT 1 FROM follows f WHERE f.user_id=? AND f.target_id=u.id)) AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.blocker_id=? AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=?)) ORDER BY s.created ASC LIMIT 100',uid,now()-86400000,uid,uid,uid,uid).map(x=>({id:x.id,author:actor(uid,x.user_id),photo:x.photo,image:x.image,caption:x.caption,seen:!!x.seen}));
+    return {version:4,profile:publicUser(u),people,posts,blocked:all('SELECT u.* FROM users u JOIN blocks b ON b.blocked_id=u.id WHERE b.blocker_id=? ORDER BY b.created DESC',uid).map(publicUser),canModerate:canModerate(uid),reports:canModerate(uid)?moderation(uid):[],reported:all('SELECT post_id FROM reports WHERE reporter_id=?',uid).map(r=>r.post_id),liked,saved,seen:stories.filter(x=>x.seen).map(x=>x.author),theme:u.theme,privacy:!!u.private,stories:stories.filter(x=>x.author==='me'),remoteStories:stories,mode:'server',recoveryCount:get('SELECT COUNT(*) AS n FROM recovery_codes WHERE user_id=?',uid).n,...inbox(uid)};
   }
   function toggleRow(table,uid,col,target){if(!['likes','saved','follows'].includes(table)||!['post_id','target_id'].includes(col))throw Error('Internal invalid table');if(get('SELECT 1 FROM '+table+' WHERE user_id=? AND '+col+'=?',uid,target)){run('DELETE FROM '+table+' WHERE user_id=? AND '+col+'=?',uid,target);return false}run('INSERT INTO '+table+' VALUES (?,?)',uid,target);return true}
   function action(uid,data){const a=data.action,v=data.target;return transaction(()=>{
     switch(a){
       case 'post':{const m=validateMedia(data);const c=CATEGORIES.slice(1).includes(data.category)?data.category:'Yaşam';run('INSERT INTO posts(id,user_id,photo,image,caption,location,category,created) VALUES(?,?,?,?,?,?,?,?)',id(),uid,m.photo,m.image,clean(data.caption,1200),clean(data.location,80),c,now());break}
+      case 'video':{
+        let m;try{m=parseVideo(data.video)}catch(e){bad(e.message)}
+        const pid=id(),c=CATEGORIES.slice(1).includes(data.category)?data.category:'Yaşam';
+        run('INSERT INTO posts(id,user_id,photo,image,caption,location,category,created) VALUES(?,?,?,?,?,?,?,?)',pid,uid,0,null,clean(data.caption,1200),clean(data.location,80),c,now());
+        run('INSERT INTO videos VALUES(?,?,?,?)',pid,m.bytes,m.mime,m.duration);break;
+      }
+      case 'block':{
+        const t=ensureTarget(uid,v,true);run('INSERT OR IGNORE INTO blocks VALUES(?,?,?)',uid,t,now());
+        run('DELETE FROM follows WHERE (user_id=? AND target_id=?) OR (user_id=? AND target_id=?)',uid,t,t,uid);
+        run('DELETE FROM follow_requests WHERE (requester_id=? AND target_id=?) OR (requester_id=? AND target_id=?)',uid,t,t,uid);
+        clearFollowNotice(uid,t);clearFollowNotice(t,uid);
+        break;
+      }
+      case 'unblock':{const t=ensureTarget(uid,v,true);run('DELETE FROM blocks WHERE blocker_id=? AND blocked_id=?',uid,t);break}
+      case 'report':{
+        const p=post(uid,v);if(p.user_id===uid)bad('Kendi paylaşımını şikâyet edemezsin.');
+        if(!['spam','harassment','inappropriate','other'].includes(data.reason))bad('Bir şikâyet nedeni seç.');
+        if(get('SELECT 1 FROM reports WHERE reporter_id=? AND post_id=?',uid,v))throw new ApiError(409,'Bu paylaşımı daha önce bildirdin.');
+        run('INSERT INTO reports(id,reporter_id,post_id,author_id,reason,caption,created) VALUES(?,?,?,?,?,?,?)',id(),uid,v,p.user_id,data.reason,p.caption,now());break;
+      }
+      case 'review-report':{
+        if(!canModerate(uid))forbidden();const report=get("SELECT * FROM reports WHERE id=? AND status='pending'",v);
+        if(!report)missing();if(!['dismiss','remove'].includes(data.decision))bad('Geçersiz karar.');
+        if(data.decision==='remove'){run('DELETE FROM posts WHERE id=?',report.post_id);run("UPDATE reports SET status='removed',reviewed_by=?,reviewed_at=? WHERE post_id=? AND status='pending'",uid,now(),report.post_id)}
+        else run("UPDATE reports SET status='dismissed',reviewed_by=?,reviewed_at=? WHERE id=?",uid,now(),v);
+        break;
+      }
       case 'delete':{const p=post(uid,v);if(p.user_id!==uid)forbidden();run('DELETE FROM posts WHERE id=?',v);break}
       case 'like':{const p=post(uid,v);if(toggleRow('likes',uid,'post_id',v))notice(p.user_id,uid,'like',v);break}
       case 'save':post(uid,v);toggleRow('saved',uid,'post_id',v);break;
@@ -190,6 +238,6 @@ export function createDatabase(file='data/vizorvia.sqlite') {
     }
     return state(uid);
   })}
-  return {db,register,login,createSession,authenticate,logout,state,inbox,action,generateRecovery,changePassword,recover,close:()=>db.close()};
+  return {db,register,login,createSession,authenticate,logout,state,inbox,action,getVideo,grantModerator,eventRecipients,generateRecovery,changePassword,recover,close:()=>db.close()};
 }
 function time(t){const mins=Math.floor((now()-t)/60000);if(mins<1)return 'Şimdi';if(mins<60)return mins+' dk önce';if(mins<1440)return Math.floor(mins/60)+' saat önce';return Math.floor(mins/1440)+' gün önce'}

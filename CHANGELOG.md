@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0 — 2026-12-20
+
+- Added authenticated MP4 clip upload, preview, clips feed and byte-range playback (1–60 seconds, up to 10 MiB).
+- Added targeted authenticated SSE signals with eight-second polling fallback, connection bounds and revoked-session handling.
+- Added mutual blocking, blocked-account list, post reporting, operator-assigned moderation role and moderator review queue.
+- Additive SQLite schema for videos, blocks, reports and moderators; no automatic moderator assignment.
+- Added 11 real browser screenshots (44 total), three integration tests (16 total), original test clip, and updated English/Turkish documentation.
+- Development only: no external storage/CDN/transcoding, automated moderation, push or production security audit.
+
 ## 0.3.0 — 2026-12-20
 
 - Private accounts now require approval for new follow requests; cancel, approve, reject and remove followers.

@@ -1,8 +1,8 @@
 # VIZORVIA
 
-**Dünyayı kendi kadrajından gör.** — v0.3.0
+**Dünyayı kendi kadrajından gör.** — v0.4.0
 
-Fotoğraf ve an paylaşımına odaklanan özgün Türkçe sosyal ağ prototipi. Bağımsız marka kimliği ve responsive arayüz.
+Fotoğraf, kısa video ve an paylaşımına odaklanan özgün Türkçe sosyal ağ prototipi. Bağımsız marka kimliği ve responsive arayüz.
 
 [English README](README.md) · [Değişiklikler](CHANGELOG.md) · [Teknik mimari](docs/ARCHITECTURE.md) · [Test raporu](docs/TEST_REPORT.md)
 
@@ -15,10 +15,13 @@ Fotoğraf ve an paylaşımına odaklanan özgün Türkçe sosyal ağ prototipi. 
 - Hikâyeler (Anlar), 24 saat süre
 - Keşfet ve arama
 - Fotoğraf paylaşımı, konum ve kategori
+- Kısa video yükleme, önizleme, video akışı ve oturum kontrollü oynatma
+- İki yönlü hesap engelleme ve engellenen hesaplar listesi
+- Gönderi şikâyeti, moderatör kuyruğu ve içerik kaldırma
 - Beğeniler, yorumlar, koleksiyon
 - Profil düzenleme, gizli profil, takip isteği gönderme/onaylama/reddetme/iptal ve takipçi çıkarma
 - Parola değiştirme ve önceden oluşturulan kurtarma kodlarıyla parola sıfırlama
-- Hesaplar arası kalıcı mesajlaşma ve etkileşim bildirimleri; açık mesaj, bildirim ve bağlantı ekranlarında 8 saniyelik otomatik yenileme
+- Hesaplar arası kalıcı mesajlaşma ve etkileşim bildirimleri; SSE üzerinden canlı değişiklik sinyalleri ve bağlantı kesilirse 8 saniyelik yenileme
 - Açık/koyu tema, takipçi görünürlüğü, ayrı çevrimdışı demo modu
 
 ## Çalıştırma
@@ -39,7 +42,37 @@ Ayarlar bölümünden mevcut parolayı girerek altı kurtarma kodu oluştur. Kod
 
 Gizli profili açınca yeni takipçiler onay bekler; eski takipçiler erişimlerini korur. Bağlantılar ekranından takipçileri çıkarabilirsin. Hesap bilgileri ve doğrudan mesajlaşma, gizli galeri onayına bağlı değildir.
 
+## Kısa videolar ve topluluk güvenliği
+
+MP4 videolar 1–60 saniye ve en fazla 10 MiB olabilir. Video önce yerel olarak önizlenir, ardından SQLite BLOB olarak saklanır. Oynatma adresi oturum ve gönderi görünürlüğü kontrolü yapar; HTTP byte-range ile video konumu değiştirilebilir. MP4 yapısı kontrol edilir ancak tam içerik taraması ve dönüştürme yapılmaz.
+
+Engelleme karşılıklı içerik erişimini, takip ve mesajlaşmayı engeller. Takipler ve bekleyen istekler kaldırılır, geçmiş mesajlar gizlenir. Engel kaldırıldığında geçmiş mesajlar tekrar görünür; takip ilişkileri otomatik geri gelmez.
+
+Şikâyetler yetkili moderatörün kuyruğuna düşer. Moderatör şikâyeti reddedebilir veya bildirilen gönderiyi kaldırabilir. Rol yalnızca yerel yetkili operatör tarafından mevcut kayıtlı hesap için atanır:
+
+```bash
+node scripts/grant-moderator.mjs <kullanıcı-adı>
+```
+
+Canlı olaylarda WebSocket değil, SSE kullanıldı. Bağlantı kopunca mesaj, bildirim ve bağlantı ekranları sekiz saniyede bir güncellenir; yazı yazma, video oynatma, açık pencere ve arka plan sekmelerinde yenileme duraklar.
+
 ## Gerçek uygulama ekran görüntüleri
+
+v0.4.0 — kurgusal test hesaplarıyla alınan 11 yeni görüntü (toplam 44).
+
+| Kısa video yükleme | Video önizleme |
+| --- | --- |
+| ![Kısa video yükleme](docs/screenshots/34-clip-upload.jpg) | ![Video önizleme](docs/screenshots/35-clip-preview.jpg) |
+| **Yayınlanan video** | **Canlı mesajlaşma** |
+| ![Yayınlanan video](docs/screenshots/36-clips-feed.jpg) | ![Canlı mesajlaşma](docs/screenshots/37-live-messaging.jpg) |
+| **Gönderilen mesaj** | **Alınan mesaj** |
+| ![Gönderilen mesaj](docs/screenshots/38-message-sent.jpg) | ![Alınan mesaj](docs/screenshots/44-received-message.jpg) |
+| **Şikâyet formu** | **Engelleme onayı** |
+| ![Şikâyet formu](docs/screenshots/39-report-form.jpg) | ![Engelleme onayı](docs/screenshots/40-block-confirm.jpg) |
+| **Engellenen hesaplar** | **Moderasyon kuyruğu** |
+| ![Engellenen hesaplar](docs/screenshots/41-blocked-list.jpg) | ![Moderasyon kuyruğu](docs/screenshots/42-moderation-queue.jpg) |
+| **Sonuçlandırılan şikâyet** |  |
+| ![Sonuçlandırılan şikâyet](docs/screenshots/43-moderation-reviewed.jpg) |  |
 
 v0.3.0 — iki kurgusal test hesabıyla alınmıştır; giriş bilgileri ve kurtarma kodları yayınlanmamıştır.
 
@@ -89,11 +122,13 @@ v0.2.0 ekranları:
 
 ## Kısıtlar ve yol haritası
 
-v0.3.0 geliştirme aşamasındaki çok hesaplı bir uygulamadır. Sunuculu modda kayıt, giriş ve veri saklama çalışır; `npm run build` yalnızca statik demo üretir. Veritabanı varsayılan olarak `data/vizorvia.sqlite` dosyasındadır ve repoya eklenmez. 13 otomatik test geçti; tarayıcıda iki hesapla takip isteği, onay bildirimi ve galeri erişimi doğrulandı. HTTPS ve üretim güvenlik denetimi olmadan internet erişimine açılması önerilmez.
+v0.4.0 geliştirme aşamasındaki çok hesaplı bir uygulamadır. Sunuculu modda kayıt, giriş ve veri saklama çalışır; `npm run build` yalnızca statik demo üretir. Veritabanı varsayılan olarak `data/vizorvia.sqlite` dosyasındadır ve repoya eklenmez. 16 otomatik test geçti ve statik derleme başarılı. Tarayıcıda gerçek MP4 önizleme, yükleme ve oynatma; iki hesapta mesaj gönderimi/alımı; şikâyet, engelleme ve moderatör incelemesi doğrulandı. HTTPS ve üretim güvenlik denetimi olmadan internet erişimine açılması önerilmez.
 
-Henüz e-posta doğrulama ve e-posta ile kurtarma, WebSocket/push, moderasyon, uçtan uca mesaj şifreleme ve ayrı medya depolama yoktur. Otomatik yenileme 8 saniyede bir çalışır; yazı yazılırken veya pencere arka plandaysa duraklar. Kurtarma için kodları önceden saklamak gerekir. Örnek hesaplar kurgusaldır ve cevap vermez. Mobil ve üretim yük testi tamamlanmadı.
+Henüz e-posta doğrulama ve e-posta ile kurtarma, WebSocket/push, otomatik moderasyon, profil/mesaj şikâyeti, uçtan uca mesaj şifreleme, sayfalama, ayrı medya depolama/CDN ve video dönüştürme yoktur. Kurtarma için kodları önceden saklamak gerekir. Örnek hesaplar kurgusaldır ve cevap vermez. Mobil ve üretim yük testi tamamlanmadı.
 
-- v0.4: medya depolama, sayfalama, WebSocket iletişim ve bildirimler
-- v0.5: moderasyon, mobil kalite ve üretim güvenliği
+- Sonraki adımlar: sayfalama, ayrı medya depolama, CDN/video dönüştürme
+- Ek moderasyon önlemleri, mobil kalite, push bildirimleri ve üretim güvenliği
+
+Örnek test videosu, proje için üretilen bir fotoğrafın hareketlendirilmiş hâlidir; gerçek konumda çekilmiş görüntü iddiası taşımaz. Public GitHub deposu, canlı yayınlanan bir sosyal ağ değildir.
 
 İsim araştırması: [ön kontrol](docs/NAME_CHECK.md). Kesin marka/alan adı uygunluğu garantisi değildir.

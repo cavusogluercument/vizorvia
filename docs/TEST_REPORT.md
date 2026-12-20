@@ -1,4 +1,4 @@
-# Test report — v0.1.0
+# Test report — v0.4.0 (release history)
 
 Date: 20 December 2026
 
@@ -30,3 +30,11 @@ Standalone Playwright suite is provided for reproduction but did not complete in
 - `npm run build`: successful static demo build.
 - Browser validation: settings, password-change and recovery-code-generation dialogs, recovery form, two fictional accounts, private gallery locked before approval, outgoing request, owner's incoming approval, follower list, approval notification and gallery visible to approved account. Ten new actual JPEGs, totaling 33. No credentials or recovery codes are in the screenshots.
 - Password change/recovery end-to-end behavior verified by API integration, not submitted in browser. Browser timer-based arrival was not independently tested with simultaneously active sessions; inbox API delivery is tested. Mobile/cross-browser and production security/load validation remains pending.
+
+## v0.4.0 — 20 December 2026
+
+- `npm test`: **16 passed, 0 failed**. Three added integration tests cover real MP4 upload and protected full/partial playback, malformed/unsatisfiable ranges, private/post/block visibility and deletion; block enforcement, duplicate reports, moderator authorization and review/removal; authenticated SSE delivery and revoked sessions.
+- `npm run build`: successful static demo build. The prior v0.3.0 GitHub Actions run was verified successful; v0.4.0 CI runs after publishing.
+- Managed Chromium browser: selected a real 4-second original MP4, observed local preview, published it, verified media duration/ready state and playback initiation from authenticated server URL. Observed the live connection indicator and sent a message from the fictional Mert account; the Vera account subsequently displayed the same message. Submitted a test report, verified its queue receipt, blocked a fictional seed account and observed the blocked list, switched to the moderator account, saw the pending report and dismissed it to the reviewed status.
+- Eleven new actual browser JPEGs (34–44), 44 total across releases. No real account credentials, recovery codes or database contents are published. The report examples use fictional fixtures only and do not represent real allegations.
+- SSE delivery and session revocation tested via API; simultaneous independent browser sessions were not used for latency measurement. Actual removal of a reported post was tested via API, while dismissal was tested in the browser. No exhaustive codec, mobile/cross-browser, load, accessibility or independent production security audit. Local SQLite storage is not a CDN or production streaming service.

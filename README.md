@@ -1,8 +1,8 @@
 # VIZORVIA
 
-**A new perspective on photo-sharing.** · v0.3.0
+**A new perspective on photo-sharing.** · v0.4.0
 
-An original, responsive photo-sharing community prototype. VIZORVIA features an independent forest-green identity, curated photography, and a Turkish-language interface.
+An original, responsive photo and short-video sharing community prototype. VIZORVIA features an independent forest-green identity, curated photography, and a Turkish-language interface.
 
 [Turkish README](README.tr.md) · [Changelog](CHANGELOG.md) · [Architecture](docs/ARCHITECTURE.md) · [Test report](docs/TEST_REPORT.md) · [Name check](docs/NAME_CHECK.md)
 
@@ -16,13 +16,16 @@ An original, responsive photo-sharing community prototype. VIZORVIA features an 
 | Moments | Story viewer, previous/next, seen state, new story, 24-hour expiry |
 | Explore | Category filtering, text and creator search |
 | Publishing | Original demo images or local image upload (2 MB), captions, locations, categories, delete own post |
+| Short videos | MP4 upload, preview, clips feed, protected playback and byte-range seeking |
 | Post details | Like/unlike, comment, save, authenticated deep-link sharing |
 | Collection | Saved posts |
 | Profiles | View/edit profile, private galleries, approved follower access |
 | Connections | Incoming/outgoing follow requests, approve/decline/cancel, remove followers |
-| Messaging | Persistent account-to-account inbox, 8-second active-view refresh |
-| Notifications | Database-backed interaction and follow-approval notifications |
-| Settings | Light/dark mode, Persisted preferences, follower approval, password change, recovery codes, logout, demo reset |
+| Messaging | Persistent account-to-account inbox, targeted SSE updates with polling fallback |
+| Notifications | Database-backed interaction and follow-approval notifications; live refresh |
+| Safety | Two-way blocking, blocked-account list, post reporting |
+| Moderation | Operator-granted role, report queue, dismiss/remove reported content |
+| Settings | Light/dark mode, persisted preferences, follower approval, password change, recovery codes, logout, demo reset |
 
 Registration, login and logout are backed by SQLite and a same-origin JSON API. The demo mode remains available without an account and stores its separate data in the browser. This is a development-stage multi-user application, not a deployed production service.
 
@@ -55,9 +58,39 @@ python scripts/capture_and_test.py
 - Private accounts approve new follow requests from Connections. Existing followers remain approved; remove them individually if needed.
 - In Settings, generate six high-entropy recovery codes after confirming the current password. Codes appear once; keep them offline. Regeneration invalidates earlier codes. Successful recovery or password change invalidates all earlier recovery codes and sessions; a new session is issued.
 - Login by username or email; email ownership verification and mail-based recovery are not implemented.
-- Open Messages, Notifications or Connections to check for changes every eight seconds while the page is visible and no form is being edited. This uses an authenticated lightweight inbox endpoint, not WebSocket or push delivery.
+- Authenticated Server-Sent Events (SSE) signal relevant account changes. Messages, Notifications and Connections fall back to an eight-second active-view inbox check if the stream disconnects. Refresh pauses during form editing, dialogs, media playback and hidden tabs. No WebSocket or push delivery.
+
+## Short videos, blocking and moderation (v0.4.0)
+
+- Registered accounts can upload MP4 clips of 1–60 seconds, at most 10 MiB. The preview runs locally before upload. SQLite stores the video as a BLOB; protected playback supports HTTP byte ranges and enforces post visibility on each request. MP4 structural checks are not full decoding, scanning or transcoding.
+- Blocking prevents mutual content access, follows and messages and removes both directions of follows and pending requests. Existing messages are hidden while blocked and become visible after unblocking; old follows are not automatically restored.
+- Report another account's post and select a reason. Moderators see the report and a caption snapshot. Duplicate reports are prevented. A moderator can dismiss the report or remove the post. The role is not automatically granted.
+
+Local operator role assignment (only for an existing registered account, using the same database as the server):
+
+```bash
+node scripts/grant-moderator.mjs <existing-username>
+```
+
+There is no public role-assignment endpoint. Seed accounts cannot become moderators. The included test clip is an original illustrative pan/zoom of a project-generated photo.
 
 ## Application screenshots
+
+v0.4.0 — 11 new actual browser screenshots from fictional test accounts (44 total across releases).
+
+| Clip upload | Video preview |
+| --- | --- |
+| ![Clip upload](docs/screenshots/34-clip-upload.jpg) | ![Video preview](docs/screenshots/35-clip-preview.jpg) |
+| **Published clip** | **Live messaging** |
+| ![Published clip](docs/screenshots/36-clips-feed.jpg) | ![Live messaging](docs/screenshots/37-live-messaging.jpg) |
+| **Message sent** | **Received message** |
+| ![Message sent](docs/screenshots/38-message-sent.jpg) | ![Received message](docs/screenshots/44-received-message.jpg) |
+| **Report form** | **Block confirmation** |
+| ![Report form](docs/screenshots/39-report-form.jpg) | ![Block confirmation](docs/screenshots/40-block-confirm.jpg) |
+| **Blocked accounts** | **Moderation queue** |
+| ![Blocked accounts](docs/screenshots/41-blocked-list.jpg) | ![Moderation queue](docs/screenshots/42-moderation-queue.jpg) |
+| **Reviewed report** |  |
+| ![Reviewed report](docs/screenshots/43-moderation-reviewed.jpg) |  |
 
 v0.3.0 — actual browser screenshots from two fictional test accounts (no passwords or recovery codes are included):
 
@@ -118,8 +151,8 @@ Previous v0.1 demo-mode screenshots (retained for module coverage):
 
 The API and database have been integration-tested with two accounts, including session persistence across server restarts, interaction isolation, and story expiry. Node server defaults to loopback; development storage is `data/vizorvia.sqlite`. Set `VIZORVIA_DB`, `HOST`, `PORT`, `PUBLIC_ORIGIN` and `SECURE_COOKIE=1` as appropriate for deployment. Do not expose the dev server to the internet without a production review and HTTPS.
 
-Limitations: no email verification or mail-based password recovery, moderation, WebSocket/push delivery, pagination, object storage, or end-to-end encrypted messages. Code-based recovery requires generating and retaining recovery codes before losing account access. Existing followers remain approved after switching to private. Public profile metadata and direct messages are not restricted by private-gallery approval. Seeded accounts are fictional, cannot sign in, and do not reply. Recent-post/story/message windows are bounded. The static build supports demo mode only. Desktop browser smoke checks were performed; mobile, cross-browser, load and external security audits remain pending.
+Limitations: no email verification or mail-based password recovery, WebSocket/push delivery, pagination, external object storage, CDN/transcoding, automated moderation or direct-message/profile reporting, or end-to-end encrypted messages. Code-based recovery requires generating and retaining recovery codes before losing account access. Existing followers remain approved after switching to private. Public profile metadata and direct messages are not restricted by private-gallery approval. Seeded accounts are fictional, cannot sign in, and do not reply. Recent-post/story/message windows are bounded. The static build supports demo mode only. Desktop browser smoke checks were performed; mobile, cross-browser, load and external security audits remain pending.
 
-Next: dedicated media storage and pagination → WebSocket communication → moderation and production/mobile testing. A public GitHub repository is not a public hosted service.
+Next: pagination and dedicated media storage → CDN/transcoding and additional moderation safeguards → mobile/production validation and push notifications. The 16-test local suite and static build pass; see the test report for browser verification boundaries. A public GitHub repository is not a public hosted service.
 
 The six demo photo scenes were created for this project using AI. Captions and locations are illustrative, not verified photographs of those named locations. The initial local demo profile is prefilled and editable. The application does not incorporate Instagram branding or copied content.

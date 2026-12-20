@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from '../server.mjs';
@@ -18,7 +18,7 @@ async function start(db) {
     const json=await r.json();return {status:r.status,...json,cookie:r.headers.get('set-cookie')?.split(';')[0],rawCookie:r.headers.get('set-cookie')};
   };
   const stop=async()=>{s.close();await once(s,'close')};
-  return {request,stop};
+  return {request,stop,origin};
 }
 test('authenticated multi-account API, access control, and persistent sessions',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'vizorvia-test-')),db=join(dir,'test.sqlite');let server;
@@ -136,4 +136,69 @@ test('inbox exposes no post media and expired sessions are rejected; recovery co
     const inbox=store.inbox(a.id);assert.equal(inbox.messages[b.id][0].text,'A message');assert.ok(!('posts' in inbox));assert.ok(!('people' in inbox));
     const token=store.createSession(a.id);store.db.exec('UPDATE sessions SET expires=0');assert.equal(store.authenticate(token),null);
   }finally{store.close()}
+});
+
+test('MP4 uploads, authenticated byte range playback, block and private access',async()=>{
+ const {request:r,stop,origin}=await start(':memory:');
+ const bytes=await readFile(new URL('./fixtures/sample-clip.mp4',import.meta.url));const video='data:video/mp4;base64,'+bytes.toString('base64');
+ try{
+   const a=await r('/api/register',account('videocreator')),b=await r('/api/register',account('viewertest'));
+   const aid=a.state.profile.id,bid=b.state.profile.id,ac=a.cookie,bc=b.cookie;
+   assert.equal((await r('/api/video',{video:'data:video/mp4;base64,YmFk'},ac)).status,400);
+   assert.equal((await r('/api/video',{video},undefined)).status,401);
+   const p=await r('/api/video',{video,caption:'Test short clip',category:'Doğa'},ac);assert.equal(p.status,200);
+   const clip=p.state.posts.find(x=>x.author==='me');assert.equal(clip.video.duration,4);assert.ok(!JSON.stringify(p.state).includes(video));
+   const path=origin+clip.video.url;
+   assert.equal((await fetch(path)).status,401);
+   let response=await fetch(path,{headers:{Cookie:bc}});assert.equal(response.status,200);assert.equal(response.headers.get('content-type'),'video/mp4');assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes);
+   response=await fetch(path,{headers:{Cookie:bc,Range:'bytes=10-29'}});assert.equal(response.status,206);assert.equal(response.headers.get('content-range'),'bytes 10-29/'+bytes.length);assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes.subarray(10,30));
+   assert.equal((await fetch(path,{headers:{Cookie:bc,Range:'bytes=99999999-'}})).status,416);
+   assert.equal((await r('/api/action',{action:'privacy',private:true},ac)).status,200);
+   assert.equal((await fetch(path,{headers:{Cookie:bc}})).status,404);
+   await r('/api/action',{action:'follow',target:aid},bc);await r('/api/action',{action:'approve-follow',target:bid},ac);
+   assert.equal((await fetch(path,{headers:{Cookie:bc,Range:'bytes=-12'}})).status,206);
+   await r('/api/action',{action:'message',target:aid,text:'Hello'},bc);
+   let blocked=await r('/api/action',{action:'block',target:bid},ac);assert.equal(blocked.state.blocked[0].id,bid);assert.ok(!blocked.state.people.some(x=>x.id===bid));assert.ok(!blocked.state.messages[bid]);
+   const bState=(await r('/api/state',undefined,bc)).state;assert.ok(!bState.people.some(x=>x.id===aid));assert.ok(!bState.posts.some(x=>x.id===clip.id));assert.ok(!bState.messages[aid]);assert.ok(!bState.following.includes(aid));
+   assert.equal((await fetch(path,{headers:{Cookie:bc}})).status,404);
+   assert.equal((await r('/api/action',{action:'message',target:aid,text:'Blocked'},bc)).status,403);
+   assert.equal((await r('/api/action',{action:'follow',target:aid},bc)).status,403);
+   assert.equal((await r('/api/action',{action:'unblock',target:bid},ac)).status,200);
+   assert.equal((await fetch(path,{headers:{Cookie:bc}})).status,404);
+   assert.equal((await r('/api/action',{action:'delete',target:clip.id},ac)).status,200);
+   assert.equal((await fetch(path,{headers:{Cookie:ac}})).status,404);
+ }finally{await stop()}
+});
+test('reports are unique, moderator queue is restricted, review removes reported posts',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'vizorvia-mod-'));const db=join(dir,'db.sqlite');let server;
+ try{
+   const store=createDatabase(db);const a=store.register(account('reported')),b=store.register(account('reporter')),m=store.register(account('mod'));store.grantModerator('mod');store.close();
+   server=await start(db);const r=server.request;
+   const log=(u)=>r('/api/login',{login:u.handle,password:account(u.handle).password});
+   const ac=(await log(a)).cookie,bc=(await log(b)).cookie,mc=(await log(m)).cookie;
+   const p=(await r('/api/action',{action:'post',photo:0,caption:'Test report content'},ac)).state.posts.find(x=>x.author==='me');
+   assert.equal((await r('/api/action',{action:'report',target:p.id,reason:'spam'},ac)).status,400);
+   assert.equal((await r('/api/action',{action:'report',target:p.id,reason:'spam'},bc)).status,200);
+   assert.equal((await r('/api/action',{action:'report',target:p.id,reason:'spam'},bc)).status,409);
+   const ordinary=(await r('/api/state',undefined,bc)).state;assert.equal(ordinary.canModerate,false);assert.equal(ordinary.reports.length,0);
+   const mod=(await r('/api/state',undefined,mc)).state;assert.equal(mod.canModerate,true);assert.equal(mod.reports[0].reporter,'reporter');
+   assert.equal((await r('/api/action',{action:'review-report',target:mod.reports[0].id,decision:'remove'},bc)).status,403);
+   assert.equal((await r('/api/action',{action:'review-report',target:mod.reports[0].id,decision:'remove'},mc)).state.reports[0].status,'removed');
+   assert.ok(!(await r('/api/state',undefined,ac)).state.posts.some(x=>x.id===p.id));
+ }finally{if(server)await server.stop();await rm(dir,{recursive:true,force:true})}
+});
+test('SSE authenticated connection receives message event and logout revokes stream',{timeout:5000},async()=>{
+ const {request:r,stop,origin}=await start(':memory:');const ctrl=new AbortController();
+ try{
+   const a=await r('/api/register',account('streamsender')),b=await r('/api/register',account('streamreceiver'));
+   assert.equal((await fetch(origin+'/api/events')).status,401);
+   const response=await fetch(origin+'/api/events',{headers:{Cookie:b.cookie},signal:ctrl.signal});
+   assert.match(response.headers.get('content-type'),/text\/event-stream/);
+   const reader=response.body.getReader(),decoder=new TextDecoder();
+   let buffer='';async function readEvent(event){while(!buffer.includes('event: '+event)){const {value,done}=await reader.read();if(done)throw Error('stream ended');buffer+=decoder.decode(value,{stream:true})}buffer=''}
+   await readEvent('ready');await r('/api/action',{action:'message',target:b.state.profile.id,text:'SSE live'},a.cookie);
+   await readEvent('change');
+   const inbox=await r('/api/inbox',undefined,b.cookie);assert.equal(inbox.inbox.messages[a.state.profile.id][0].text,'SSE live');
+   await r('/api/logout',{},b.cookie);assert.equal((await reader.read()).done,true);
+ }finally{ctrl.abort();await stop()}
 });
